@@ -426,3 +426,39 @@ html, body, * {
   animation: popSuccess 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* =========================================================================
+   14. PODIUM STAGGERED REVEAL ANIMATIONS (Academic Restrained Motion)
+   ========================================================================= */
+@keyframes podiumReveal {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .podium-reveal-1,
+  .podium-reveal-2,
+  .podium-reveal-3 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+@media not (prefers-reduced-motion: reduce) {
+  .podium-reveal-1 {
+    animation: podiumReveal 600ms cubic-bezier(0.16, 1, 0.3, 1) 200ms both;
+  }
+  .podium-reveal-2 {
+    animation: podiumReveal 600ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
+  }
+  .podium-reveal-3 {
+    animation: podiumReveal 600ms cubic-bezier(0.16, 1, 0.3, 1) 300ms both;
+  }
+}
+

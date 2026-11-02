@@ -10,11 +10,9 @@ import {
   ArrowDown,
   Edit2,
   CheckCircle2,
-  Clock,
   Layers,
   Eye,
   Settings,
-  Zap,
   Lock,
   Upload,
 } from 'lucide-react';
@@ -79,17 +77,6 @@ export function AssessmentRevisionEditorModal({
   const [randomizeQuestions, setRandomizeQuestions] = useState(Boolean(assessment.randomize_questions));
   const [randomizeOptions, setRandomizeOptions] = useState(Boolean(assessment.randomize_options));
 
-  // Speed Bonus Config
-  const [speedBonusEnabled, setSpeedBonusEnabled] = useState(
-    assessment.speed_bonus_config?.enabled ?? true
-  );
-  const [maxEosPoints, setMaxEosPoints] = useState(
-    assessment.speed_bonus_config?.max_eos_points ?? 1000
-  );
-  const [defaultTimeLimitSeconds, setDefaultTimeLimitSeconds] = useState(
-    assessment.speed_bonus_config?.default_time_limit_seconds ?? 30
-  );
-
   // Questions State
   const [questions, setQuestions] = useState<AssessmentRevisionQuestionData[]>([]);
 
@@ -99,7 +86,6 @@ export function AssessmentRevisionEditorModal({
   const [qText, setQText] = useState('');
   const [qType, setQType] = useState<QuestionType>('MCQ');
   const [qPoints, setQPoints] = useState(5);
-  const [qTimeLimit, setQTimeLimit] = useState(30);
   const [qOptions, setQOptions] = useState<AssessmentQuestionOption[]>([
     { id: '1', option_text: '', sort_order: 0, is_correct: true },
     { id: '2', option_text: '', sort_order: 1, is_correct: false },
@@ -160,11 +146,6 @@ export function AssessmentRevisionEditorModal({
           setRandomizeQuestions(Boolean(rev.randomize_questions));
           setRandomizeOptions(Boolean(rev.randomize_options));
 
-          if (rev.speed_bonus_config) {
-            setSpeedBonusEnabled(rev.speed_bonus_config.enabled ?? true);
-            setMaxEosPoints(rev.speed_bonus_config.max_eos_points ?? 1000);
-            setDefaultTimeLimitSeconds(rev.speed_bonus_config.default_time_limit_seconds ?? 30);
-          }
 
           setChangeSummary(rev.change_summary || '');
 
@@ -175,6 +156,7 @@ export function AssessmentRevisionEditorModal({
             question_type: (q.question_type as QuestionType) || 'MCQ',
             points: Number(q.points) || 5,
             time_limit_seconds: Number(q.time_limit_seconds) || 30,
+            is_manual_timer: Boolean(q.is_manual_timer),
             sort_order: idx + 1,
             options: (q.options || []).map((o: any, oIdx: number) => ({
               id: o.id || `opt-${idx}-${oIdx}`,
@@ -218,11 +200,6 @@ export function AssessmentRevisionEditorModal({
     include_in_global_leaderboard: includeInGlobalLeaderboard,
     randomize_questions: randomizeQuestions,
     randomize_options: randomizeOptions,
-    speed_bonus_config: {
-      enabled: speedBonusEnabled,
-      max_eos_points: maxEosPoints,
-      default_time_limit_seconds: defaultTimeLimitSeconds,
-    },
     change_summary: changeSummary.trim(),
     questions_data: questions.map((q, idx) => ({
       ...q,
@@ -371,13 +348,16 @@ export function AssessmentRevisionEditorModal({
     const updated = [...questions];
     const [moved] = updated.splice(fromIndex, 1);
     updated.splice(toIndex, 0, moved);
-    setQuestions(updated);
+    const reordered = updated.map((q, idx) => ({ ...q, sort_order: idx + 1 }));
+    setQuestions(reordered);
   };
 
   // Delete Question
   const deleteQuestion = (index: number) => {
     if (window.confirm(`Delete Question ${index + 1}?`)) {
-      setQuestions(questions.filter((_, idx) => idx !== index));
+      const remaining = questions.filter((_, idx) => idx !== index);
+      const reordered = remaining.map((q, idx) => ({ ...q, sort_order: idx + 1 }));
+      setQuestions(reordered);
     }
   };
 
@@ -387,7 +367,6 @@ export function AssessmentRevisionEditorModal({
     setQText('');
     setQType('MCQ');
     setQPoints(5);
-    setQTimeLimit(defaultTimeLimitSeconds);
     setQOptions([
       { id: '1', option_text: '', sort_order: 0, is_correct: true },
       { id: '2', option_text: '', sort_order: 1, is_correct: false },
@@ -406,7 +385,6 @@ export function AssessmentRevisionEditorModal({
     setQText(q.question_text);
     setQType(q.question_type);
     setQPoints(q.points);
-    setQTimeLimit(q.time_limit_seconds || defaultTimeLimitSeconds);
 
     if (q.question_type === 'MCQ' && q.options && q.options.length > 0) {
       setQOptions(q.options.map((o) => ({ ...o })));
@@ -499,11 +477,6 @@ export function AssessmentRevisionEditorModal({
       return;
     }
 
-    if (qTimeLimit <= 0 || isNaN(qTimeLimit)) {
-      setQModalError('Time limit must be at least 5 seconds.');
-      return;
-    }
-
     if (qType === 'MCQ') {
       if (qOptions.length < 3 || qOptions.length > 5) {
         setQModalError('MCQ must have between 3 and 5 options.');
@@ -516,8 +489,8 @@ export function AssessmentRevisionEditorModal({
         }
       }
       const correctCount = qOptions.filter((o) => o.is_correct).length;
-      if (correctCount !== 1) {
-        setQModalError('Mark exactly one option as the correct answer.');
+      if (correctCount < 1) {
+        setQModalError('Mark at least one option as a correct answer.');
         return;
       }
     }
@@ -527,7 +500,8 @@ export function AssessmentRevisionEditorModal({
       question_text: qText.trim(),
       question_type: qType,
       points: Number(qPoints),
-      time_limit_seconds: Number(qTimeLimit),
+      time_limit_seconds: 60,
+      is_manual_timer: false,
       sort_order: editingQuestionIndex !== null ? editingQuestionIndex + 1 : questions.length + 1,
       options: qType === 'MCQ' ? qOptions.map((o, idx) => ({ ...o, sort_order: idx })) : undefined,
       correct_boolean: qType === 'TRUE_FALSE' ? qCorrectBoolean : null,
@@ -733,12 +707,6 @@ export function AssessmentRevisionEditorModal({
                               <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 {q.points} Points
                               </span>
-                              {q.time_limit_seconds && (
-                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 flex items-center">
-                                  <Clock className="w-3 h-3 mr-1" />
-                                  {q.time_limit_seconds}s
-                                </span>
-                              )}
                             </div>
 
                             <div className="flex items-center space-x-1">
@@ -917,57 +885,6 @@ export function AssessmentRevisionEditorModal({
                     </div>
                   </div>
 
-                  {/* EOS Speed Bonus & Podium Settings */}
-                  <div className="bg-purple-50/50 p-5 rounded-2xl border border-purple-200 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-bold text-purple-900 flex items-center">
-                          <Zap className="w-4 h-4 mr-1.5 text-purple-600" />
-                          Kahoot-Inspired Speed Bonus & Live Podium
-                        </h3>
-                        <p className="text-xs text-purple-700 mt-0.5">
-                          Awards up to 1,000 dynamic speed points based on response timer speed for correct answers.
-                        </p>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={speedBonusEnabled}
-                          onChange={(e) => setSpeedBonusEnabled(e.target.checked)}
-                          className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
-                      </label>
-                    </div>
-
-                    {speedBonusEnabled && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                        <div>
-                          <label className="block text-xs font-bold text-gray-700 mb-1">Max EOS Points Per Question</label>
-                          <input
-                            type="number"
-                            min={100}
-                            max={5000}
-                            value={maxEosPoints}
-                            onChange={(e) => setMaxEosPoints(parseInt(e.target.value) || 1000)}
-                            className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-200 focus:border-purple-600 transition"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-gray-700 mb-1">Default Question Timer (Seconds)</label>
-                          <input
-                            type="number"
-                            min={5}
-                            max={300}
-                            value={defaultTimeLimitSeconds}
-                            onChange={(e) => setDefaultTimeLimitSeconds(parseInt(e.target.value) || 30)}
-                            className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-200 focus:border-purple-600 transition"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
 
                   {/* Anti-Cheating & Randomization Toggles */}
                   <div className="bg-gray-50/60 p-5 rounded-2xl border border-gray-200 space-y-3">
@@ -1151,9 +1068,11 @@ export function AssessmentRevisionEditorModal({
         <div className="fixed inset-0 z-60 overflow-y-auto bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-gray-200 animate-in zoom-in-95 duration-150">
             <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
-              <h3 className="text-base font-bold text-gray-900">
-                {editingQuestionIndex !== null ? `Edit Question ${editingQuestionIndex + 1}` : 'Add New Question'}
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-gray-900">
+                  {editingQuestionIndex !== null ? `Question ${editingQuestionIndex + 1}` : `Question ${questions.length + 1}`}
+                </h3>
+              </div>
               <button
                 onClick={() => setIsQuestionModalOpen(false)}
                 className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg"
@@ -1170,7 +1089,7 @@ export function AssessmentRevisionEditorModal({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">Question Type *</label>
                   <select
@@ -1195,18 +1114,6 @@ export function AssessmentRevisionEditorModal({
                     className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
                   />
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Time Limit (Seconds) *</label>
-                  <input
-                    type="number"
-                    min="5"
-                    max="300"
-                    value={qTimeLimit}
-                    onChange={(e) => setQTimeLimit(parseInt(e.target.value) || 30)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
-                  />
-                </div>
               </div>
 
               <div>
@@ -1225,7 +1132,7 @@ export function AssessmentRevisionEditorModal({
                 <div className="space-y-3 pt-2 border-t border-gray-100">
                   <div className="flex justify-between items-center">
                     <label className="block text-xs font-bold text-gray-700">
-                      Options (3 to 5 options, mark exactly 1 correct)
+                      Options (3 to 5 options, select all acceptable correct options)
                     </label>
                     {qOptions.length < 5 && (
                       <button
@@ -1246,21 +1153,22 @@ export function AssessmentRevisionEditorModal({
                   <div className="space-y-2">
                     {qOptions.map((opt, idx) => (
                       <div key={opt.id || idx} className="flex items-center space-x-2">
-                        <label className="flex items-center cursor-pointer" title="Mark as correct answer">
+                        <label className="flex items-center space-x-1 cursor-pointer" title="Toggle as correct answer">
                           <input
-                            type="radio"
-                            name="correct_option"
+                            type="checkbox"
                             checked={opt.is_correct}
                             onChange={() => {
-                              setQOptions(
-                                qOptions.map((o, oIdx) => ({
-                                  ...o,
-                                  is_correct: oIdx === idx,
-                                }))
-                              );
+                              const updated = [...qOptions];
+                              updated[idx] = { ...updated[idx], is_correct: !updated[idx].is_correct };
+                              setQOptions(updated);
                             }}
-                            className="w-4 h-4 text-emerald-600 focus:ring-emerald-500"
+                            className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                           />
+                          {opt.is_correct && (
+                            <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.2 rounded">
+                              Correct
+                            </span>
+                          )}
                         </label>
                         <span className="font-bold text-xs text-gray-500 w-5 text-center">
                           {String.fromCharCode(65 + idx)}.

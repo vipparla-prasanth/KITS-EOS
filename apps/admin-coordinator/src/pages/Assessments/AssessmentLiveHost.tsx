@@ -22,12 +22,23 @@ import {
   Hourglass,
   LogOut,
   LayoutGrid,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  X,
+  ChevronRight,
 } from 'lucide-react';
 import {
   assessmentService,
   supabase,
+  formatElapsedTime,
+  generateQuestionAnalyticsCsv,
+  generateLeaderboardCsv,
+  generateOptionDistributionCsv,
+  generateIndividualStudentPerformanceCsv,
   type AssessmentLiveHostSnapshot,
   type AssessmentLiveEvent,
+  type StudentAssessmentDetailedReport,
 } from '@kits-eos/shared';
 import {
   getCoordinatorSessionToken,
@@ -37,6 +48,7 @@ import {
 import { LogoutConfirmationModal } from '../../components/ui/LogoutConfirmationModal';
 import { KahootPodium } from '../../components/assessments/KahootPodium';
 import { StatusDistributionDonut } from '../../components/assessments/AssessmentCharts';
+import { QuestionResponsesModal } from '../../components/assessments/QuestionResponsesModal';
 
 export function AssessmentLiveHost() {
   const { assessmentId: routeAssessmentId } = useParams<{ assessmentId?: string }>();
@@ -79,6 +91,129 @@ export function AssessmentLiveHost() {
 
   // Sign out confirmation modal state
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+
+  // Response details investigation modal state
+  const [investigatingQuestion, setInvestigatingQuestion] = useState<{
+    id: string;
+    num: number;
+    prompt: string;
+    points: number;
+    type: string;
+    initialTab?: 'CORRECT' | 'WRONG' | 'SKIPPED';
+  } | null>(null);
+
+  // Individual Student Performance Detailed Report modal state
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
+  const [studentReport, setStudentReport] = useState<StudentAssessmentDetailedReport | null>(null);
+  const [studentReportLoading, setStudentReportLoading] = useState(false);
+
+  // Export dropdown state
+  const [isExportDropdownOpen, setIsExportDropdownOpen] = useState(false);
+
+  // Helper: Trigger CSV Download
+  const downloadCsvFile = (csvContent: string, fileName: string) => {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleOpenQuestionInvestigation = (
+    q: any,
+    num: number,
+    initialTab: 'CORRECT' | 'WRONG' | 'SKIPPED' = 'CORRECT'
+  ) => {
+    if (!assessmentId) return;
+    setInvestigatingQuestion({
+      id: q.question_id,
+      num,
+      prompt: q.question_text,
+      points: q.points,
+      type: q.question_type,
+      initialTab,
+    });
+  };
+
+  const handleOpenStudentReport = async (attemptId: string) => {
+    setSelectedAttemptId(attemptId);
+    setStudentReportLoading(true);
+    try {
+      const res = await assessmentService.getStudentAssessmentDetailedReport(
+        attemptId,
+        coordinatorToken || undefined
+      );
+      if (res.data) {
+        setStudentReport(res.data);
+      }
+    } catch (err) {
+      console.error('Failed to load student performance report:', err);
+    } finally {
+      setStudentReportLoading(false);
+    }
+  };
+
+  const handleExportQuestionAnalytics = () => {
+    if (!snapshot) return;
+    const reportData: any = {
+      assessment: snapshot.assessment,
+      summary: {
+        completed_attempts: snapshot.overview.submitted_count + snapshot.overview.expired_count,
+      },
+      questions: snapshot.question_progress.map((qp, idx) => ({
+        question_number: idx + 1,
+        question_text: qp.question_text,
+        question_type: qp.question_type,
+        points: qp.points,
+        total_responses: qp.answered_count,
+        correct_count: qp.correct_count ?? 0,
+        incorrect_count: qp.wrong_count ?? 0,
+        unanswered_count: qp.skipped_count ?? 0,
+        options_breakdown: qp.options_distribution ?? [],
+      })),
+    };
+    const csv = generateQuestionAnalyticsCsv(reportData);
+    downloadCsvFile(csv, `Question_Analytics_${snapshot.assessment?.title || 'Assessment'}.csv`);
+  };
+
+  const handleExportLeaderboard = () => {
+    if (!snapshot) return;
+    const entries = (snapshot.scoreboard || []).map((sb) => ({
+      rank: sb.rank,
+      student_name: sb.student_name,
+      score: sb.score,
+      question_score: sb.question_score,
+      strike_count: (sb as any).strike_count ?? 0,
+      is_tied: (sb as any).is_tied ?? false,
+    }));
+    const csv = generateLeaderboardCsv(entries, snapshot.assessment?.title || 'Assessment');
+    downloadCsvFile(csv, `Leaderboard_${snapshot.assessment?.title || 'Assessment'}.csv`);
+  };
+
+  const handleExportOptionDistribution = () => {
+    if (!snapshot) return;
+    const reportData: any = {
+      assessment: snapshot.assessment,
+      questions: snapshot.question_progress.map((qp, idx) => ({
+        question_number: idx + 1,
+        question_text: qp.question_text,
+        total_responses: qp.answered_count,
+        options_breakdown: qp.options_distribution ?? [],
+      })),
+    };
+    const csv = generateOptionDistributionCsv(reportData);
+    downloadCsvFile(csv, `Option_Distribution_${snapshot.assessment?.title || 'Assessment'}.csv`);
+  };
+
+  const handleExportIndividualStudentReport = () => {
+    if (!studentReport) return;
+    const csv = generateIndividualStudentPerformanceCsv(studentReport);
+    downloadCsvFile(csv, `Candidate_Report_${studentReport.roll_number || studentReport.student_name}.csv`);
+  };
 
   const channelRef = useRef<any>(null);
   const reconnectTimeoutRef = useRef<any>(null);
@@ -489,6 +624,7 @@ export function AssessmentLiveHost() {
   const isClosed = assessment?.status === 'CLOSED';
   const allAttemptsFinalized = overview && overview.started_count > 0 && overview.in_progress_count === 0 && ((overview.submitted_count + overview.terminated_count + overview.expired_count) === overview.started_count);
   const isFinalized = isClosed || Boolean(allAttemptsFinalized);
+  const answersReleased = Boolean(overview?.answers_released);
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 selection:bg-[#C8102E] selection:text-white">
@@ -615,6 +751,57 @@ export function AssessmentLiveHost() {
               <BarChart2 className="w-3.5 h-3.5 text-blue-600" />
               <span>Report & Analytics</span>
             </button>
+
+            {/* Quick Export Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
+                className="inline-flex items-center px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl transition space-x-1.5 border border-gray-300 cursor-pointer"
+                title="Export Assessment Reports"
+              >
+                <Download className="w-3.5 h-3.5 text-gray-600" />
+                <span>Exports</span>
+              </button>
+
+              {isExportDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-gray-200 py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsExportDropdownOpen(false);
+                      handleExportQuestionAnalytics();
+                    }}
+                    className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center space-x-2"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Question Analytics (CSV)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsExportDropdownOpen(false);
+                      handleExportLeaderboard();
+                    }}
+                    className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center space-x-2"
+                  >
+                    <Trophy className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Competition Leaderboard (CSV)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsExportDropdownOpen(false);
+                      handleExportOptionDistribution();
+                    }}
+                    className="w-full text-left px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center space-x-2"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-purple-600" />
+                    <span>Option Distribution (CSV)</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {assessment?.status === 'PUBLISHED' && (
               <button
@@ -778,7 +965,7 @@ export function AssessmentLiveHost() {
               </div>
               <div>
                 <h3 className="text-sm font-black tracking-tight">Examination Concluded — Official Final Results Finalized</h3>
-                <p className="text-xs text-amber-100">Ranks and EOS speed bonuses are locked. View the official presentation podium below.</p>
+                <p className="text-xs text-amber-100">Ranks and official scores are locked. View the official presentation podium below.</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -895,12 +1082,22 @@ export function AssessmentLiveHost() {
                       </tr>
                     ) : (
                       filteredParticipants.map((p) => {
-                        const mins = Math.floor(p.elapsed_seconds / 60);
-                        const secs = p.elapsed_seconds % 60;
                         return (
                           <tr key={p.attempt_id} className="hover:bg-gray-50 transition">
                             <td className="py-3.5 px-4">
-                              <p className="font-bold text-gray-900">{p.student_name}</p>
+                              {answersReleased ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenStudentReport(p.attempt_id)}
+                                  className="font-bold text-gray-900 hover:text-kits-red text-left flex items-center space-x-1 group"
+                                  title="Click to view candidate performance report"
+                                >
+                                  <span>{p.student_name}</span>
+                                  <ChevronRight className="w-3 h-3 text-gray-400 group-hover:translate-x-0.5 transition-transform" />
+                                </button>
+                              ) : (
+                                <span className="font-bold text-gray-900">{p.student_name}</span>
+                              )}
                               <p className="text-[10px] text-gray-500 font-mono">
                                 {p.roll_number} • {p.college}
                               </p>
@@ -939,7 +1136,7 @@ export function AssessmentLiveHost() {
                             </td>
 
                             <td className="py-3.5 px-4 font-mono text-gray-600">
-                              {mins}m {secs}s
+                              {formatElapsedTime(p.elapsed_seconds)}
                             </td>
 
                             <td className="py-3.5 px-4">
@@ -963,12 +1160,6 @@ export function AssessmentLiveHost() {
                               {p.score !== null && p.score !== undefined ? (
                                 <div>
                                   <span className="font-bold text-gray-900 text-sm font-mono">{p.question_score ?? p.score} pts</span>
-                                  {(p.eos_points != null ? p.eos_points : p.speed_bonus_score) != null &&
-                                    (p.eos_points ?? p.speed_bonus_score ?? 0) > 0 && (
-                                      <span className="text-[10px] text-amber-700 font-mono font-semibold block">
-                                        +{p.eos_points ?? p.speed_bonus_score} EOS points
-                                      </span>
-                                    )}
                                   {p.percentage !== null && (
                                     <p className="text-[10px] text-gray-500">
                                       {p.percentage}% {p.is_passed ? '• Passed' : '• Below threshold'}
@@ -976,7 +1167,7 @@ export function AssessmentLiveHost() {
                                   )}
                                   {p.rank && (
                                     <span className="text-[10px] font-bold text-[#C8102E] uppercase block">
-                                      Official Rank #{p.rank}
+                                      Official Rank {p.rank}
                                     </span>
                                   )}
                                 </div>
@@ -1044,39 +1235,207 @@ export function AssessmentLiveHost() {
           </div>
         )}
 
-        {/* TAB 3: Question Progress */}
+        {/* TAB 3: Question Progress & Analytics */}
         {activeHostTab === 'QUESTIONS' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(snapshot?.question_progress || []).map((qp, idx) => (
-              <div
-                key={qp.question_id}
-                className="bg-white border border-gray-200 p-5 rounded-2xl shadow-sm space-y-3"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold text-[#C8102E] uppercase tracking-wider">
-                      Question {idx + 1} • {qp.question_type} ({qp.points} pts)
-                    </span>
-                    <p className="text-xs font-semibold text-gray-900 mt-1 line-clamp-2">{qp.question_text}</p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-2">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-gray-500 font-medium">Responses Logged</span>
-                    <span className="font-bold text-gray-800">
-                      {qp.answered_count} of {qp.total_attempts} candidates ({qp.participation_pct}%)
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-100 border border-gray-200 rounded-full h-2 overflow-hidden">
-                    <div
-                      className="bg-[#C8102E] h-2 rounded-full transition-all duration-500"
-                      style={{ width: `${qp.participation_pct}%` }}
-                    />
-                  </div>
-                </div>
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900">Question Accuracy & Performance Distribution</h3>
+                <p className="text-xs text-gray-500">Live candidate responses, difficulty indices, and student response breakdown</p>
               </div>
-            ))}
+              <button
+                type="button"
+                onClick={handleExportQuestionAnalytics}
+                className="inline-flex items-center px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition space-x-1 border border-gray-300"
+              >
+                <Download className="w-3.5 h-3.5 text-gray-500" />
+                <span>Export Analytics (CSV)</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(snapshot?.question_progress || []).map((qp, idx) => {
+                const totalAttempts = qp.total_attempts || 1;
+                const answered = qp.answered_count || 0;
+                const correct = qp.correct_count ?? 0;
+                const wrong = qp.wrong_count ?? 0;
+                const skipped = qp.skipped_count ?? Math.max(0, totalAttempts - answered);
+                const hasDetailedAnalytics = answersReleased && (qp.correct_count !== null && qp.correct_count !== undefined);
+
+                const correctPct = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+                const wrongPct = answered > 0 ? Math.round((wrong / answered) * 100) : 0;
+
+                return (
+                  <div
+                    key={qp.question_id}
+                    className="bg-white border border-gray-200 p-5 rounded-2xl shadow-sm space-y-3.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                          <span className="w-6 h-6 rounded-lg bg-gray-900 text-white font-bold font-mono text-xs inline-flex items-center justify-center">
+                            #{idx + 1}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200">
+                            {qp.question_type}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
+                            {qp.points} {qp.points === 1 ? 'pt' : 'pts'}
+                          </span>
+
+                          {/* Difficulty Indicator Pill (Phase 8) */}
+                          {hasDetailedAnalytics && qp.difficulty && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider ${
+                                qp.difficulty === 'EASY'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : qp.difficulty === 'MODERATE'
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : qp.difficulty === 'DIFFICULT'
+                                  ? 'bg-red-100 text-red-800 border border-red-300'
+                                  : 'bg-gray-100 text-gray-600 border border-gray-300'
+                              }`}
+                            >
+                              {qp.difficulty.replace('_', ' ')}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* View Response Details Button (Phase 5: Only after answers released) */}
+                        {answersReleased && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1)}
+                            className="inline-flex items-center px-2.5 py-1 bg-red-50 hover:bg-red-100 text-[#C8102E] rounded-lg text-xs font-bold transition space-x-1 border border-red-200 cursor-pointer flex-shrink-0"
+                            title="Investigate student responses for this question"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Responses</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="text-xs font-semibold text-gray-900 line-clamp-3 leading-relaxed">
+                        {qp.question_text}
+                      </p>
+                    </div>
+
+                    {/* Progress / Accuracy Visualizer */}
+                    {hasDetailedAnalytics ? (
+                      <div className="space-y-2 pt-2 border-t border-gray-100">
+                        {/* Two-color stacked bar: Green for correct, Red for wrong, Gray for skipped (Interactive) */}
+                        <div className="w-full bg-gray-100 border border-gray-200 rounded-full h-2.5 flex overflow-hidden">
+                          <button
+                            type="button"
+                            className="bg-emerald-500 h-2.5 transition-all duration-300 hover:brightness-110 cursor-pointer"
+                            style={{ width: `${totalAttempts > 0 ? (correct / totalAttempts) * 100 : 0}%` }}
+                            title={`Correct: ${correct} (${correctPct}%) - Click to inspect candidates`}
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'CORRECT')}
+                          />
+                          <button
+                            type="button"
+                            className="bg-[#C8102E] h-2.5 transition-all duration-300 hover:brightness-110 cursor-pointer"
+                            style={{ width: `${totalAttempts > 0 ? (wrong / totalAttempts) * 100 : 0}%` }}
+                            title={`Wrong: ${wrong} (${wrongPct}%) - Click to inspect candidates`}
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'WRONG')}
+                          />
+                          <button
+                            type="button"
+                            className="bg-gray-300 h-2.5 transition-all duration-300 hover:brightness-110 cursor-pointer"
+                            style={{ width: `${totalAttempts > 0 ? (skipped / totalAttempts) * 100 : 0}%` }}
+                            title={`Skipped: ${skipped} - Click to inspect candidates`}
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'SKIPPED')}
+                          />
+                        </div>
+
+                        {/* 4-Stat Metric Box (Interactive Correct / Wrong / Skipped) */}
+                        <div className="grid grid-cols-4 gap-1.5 text-center text-[10px]">
+                          <div className="p-1.5 bg-gray-50 rounded-lg border border-gray-100">
+                            <span className="text-gray-400 block font-medium">Attempted</span>
+                            <span className="font-bold text-gray-800 font-mono">{answered}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'CORRECT')}
+                            className="p-1.5 bg-emerald-50 hover:bg-emerald-100/80 rounded-lg border border-emerald-200 transition cursor-pointer text-center group"
+                            title="Click to view students who answered correctly"
+                          >
+                            <span className="text-emerald-700 block font-medium group-hover:underline">Correct</span>
+                            <span className="font-bold text-emerald-900 font-mono">{correct} ({correctPct}%)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'WRONG')}
+                            className="p-1.5 bg-red-50 hover:bg-red-100/80 rounded-lg border border-red-200 transition cursor-pointer text-center group"
+                            title="Click to view students who answered incorrectly"
+                          >
+                            <span className="text-red-700 block font-medium group-hover:underline">Wrong</span>
+                            <span className="font-bold text-red-900 font-mono">{wrong} ({wrongPct}%)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuestionInvestigation(qp, idx + 1, 'SKIPPED')}
+                            className="p-1.5 bg-gray-50 hover:bg-gray-100 rounded-lg border border-gray-200 transition cursor-pointer text-center group"
+                            title="Click to view students who skipped"
+                          >
+                            <span className="text-gray-500 block font-medium group-hover:underline">Skipped</span>
+                            <span className="font-bold text-gray-700 font-mono">{skipped}</span>
+                          </button>
+                        </div>
+
+                        {/* MCQ Option Distribution Breakdown (Phase 10) */}
+                        {qp.options_distribution && qp.options_distribution.length > 0 && (
+                          <div className="space-y-1 pt-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                              Option Selection Breakdown
+                            </span>
+                            <div className="space-y-1">
+                              {qp.options_distribution.map((opt: any, oIdx: number) => {
+                                const optPct = answered > 0 ? Math.round((opt.selected_count / answered) * 100) : 0;
+                                return (
+                                  <div key={opt.option_id || oIdx} className="space-y-0.5">
+                                    <div className="flex justify-between items-center text-[10px]">
+                                      <span className={`truncate max-w-[200px] ${answersReleased && opt.is_correct ? 'font-bold text-emerald-800' : 'text-gray-600'}`}>
+                                        {String.fromCharCode(65 + oIdx)}. {opt.option_text} {answersReleased && opt.is_correct && '✓ (Key)'}
+                                      </span>
+                                      <span className="font-mono text-gray-500 font-semibold flex-shrink-0">
+                                        {opt.selected_count} ({optPct}%)
+                                      </span>
+                                    </div>
+                                    <div className="w-full bg-gray-100 rounded-full h-1 overflow-hidden">
+                                      <div
+                                        className={`h-1 rounded-full ${answersReleased && opt.is_correct ? 'bg-emerald-500' : 'bg-gray-400'}`}
+                                        style={{ width: `${optPct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      /* Live In-Progress View Before Closure */
+                      <div className="space-y-1.5 pt-2 border-t border-gray-100">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-gray-500 font-medium">Responses Logged</span>
+                          <span className="font-bold text-gray-800 font-mono">
+                            {qp.answered_count} of {qp.total_attempts} candidates ({qp.participation_pct}%)
+                          </span>
+                        </div>
+                        <div className="w-full bg-gray-100 border border-gray-200 rounded-full h-2 overflow-hidden">
+                          <div
+                            className="bg-[#C8102E] h-2 rounded-full transition-all duration-500"
+                            style={{ width: `${qp.participation_pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1086,6 +1445,7 @@ export function AssessmentLiveHost() {
             <KahootPodium
               entries={snapshot?.scoreboard ?? []}
               isFinalized={isFinalized}
+              assessmentId={snapshot?.assessment?.id || assessmentId}
             />
           </div>
         )}
@@ -1150,6 +1510,164 @@ export function AssessmentLiveHost() {
         onClose={() => setIsLogoutModalOpen(false)}
         onConfirm={handleConfirmSignOut}
       />
+
+      {/* QUESTION RESPONSE INVESTIGATION MODAL */}
+      {investigatingQuestion && (
+        <QuestionResponsesModal
+          isOpen={Boolean(investigatingQuestion)}
+          onClose={() => setInvestigatingQuestion(null)}
+          assessmentId={assessmentId}
+          questionId={investigatingQuestion.id}
+          questionNumber={investigatingQuestion.num}
+          questionText={investigatingQuestion.prompt}
+          questionType={investigatingQuestion.type}
+          points={investigatingQuestion.points}
+          initialTab={investigatingQuestion.initialTab || 'CORRECT'}
+          coordinatorToken={coordinatorToken || undefined}
+          answersReleased={answersReleased}
+        />
+      )}
+
+      {/* INDIVIDUAL STUDENT PERFORMANCE DETAILED REPORT MODAL (Phase 9) */}
+      {selectedAttemptId && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 shadow-2xl border border-gray-200 space-y-5 max-h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between pb-3 border-b border-gray-100">
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold text-[#003366] uppercase tracking-wider">
+                  Individual Candidate Performance Transcript
+                </span>
+                <h3 className="text-lg font-black text-gray-900 flex items-center space-x-2">
+                  <span>{studentReport?.student_name || 'Candidate Transcript'}</span>
+                  {studentReport?.status && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-gray-100 text-gray-700">
+                      {studentReport.status}
+                    </span>
+                  )}
+                </h3>
+                <p className="text-xs text-gray-500 font-mono">
+                  {studentReport?.roll_number} • {studentReport?.college} • {studentReport?.department}
+                </p>
+              </div>
+              <div className="flex items-center space-x-2">
+                {studentReport && (
+                  <button
+                    type="button"
+                    onClick={handleExportIndividualStudentReport}
+                    className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl transition flex items-center space-x-1 border border-gray-300"
+                  >
+                    <Download className="w-3.5 h-3.5 text-gray-600" />
+                    <span>Download CSV</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAttemptId(null);
+                    setStudentReport(null);
+                  }}
+                  className="p-1.5 text-gray-400 hover:text-gray-700 rounded-xl hover:bg-gray-100 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {studentReportLoading ? (
+              <div className="py-20 text-center text-xs text-gray-400">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-gray-400" />
+                Loading detailed student examination performance...
+              </div>
+            ) : studentReport ? (
+              <div className="space-y-4 overflow-y-auto flex-1 pr-1">
+                {/* Metrics Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Total Score</span>
+                    <span className="text-xl font-black text-gray-900 font-mono mt-0.5 block">
+                      {studentReport.total_score} pts
+                    </span>
+                    <span className="text-[10px] text-gray-500">{studentReport.percentage}%</span>
+                  </div>
+
+                  <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Competition Rank</span>
+                    <span className="text-xl font-black text-[#C8102E] font-mono mt-0.5 block">
+                      {studentReport.rank ? studentReport.rank : '—'}
+                    </span>
+                    <span className="text-[10px] text-gray-500">
+                      {studentReport.is_tied ? 'Tied with peers' : 'Unique Rank'}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Accuracy</span>
+                    <span className="text-sm font-bold text-emerald-700 mt-1 block">
+                      {studentReport.correct_count} Correct
+                    </span>
+                    <span className="text-[10px] text-gray-500">
+                      {studentReport.wrong_count} Wrong • {studentReport.skipped_count} Skipped
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Elapsed Time</span>
+                    <span className="text-base font-bold text-gray-900 font-mono mt-1 block">
+                      {formatElapsedTime(studentReport.elapsed_seconds)}
+                    </span>
+                    <span className="text-[10px] text-gray-500">
+                      {studentReport.is_passed ? 'Passed Examination' : 'Below Passing Threshold'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Question-by-Question Breakdown */}
+                <div className="border border-gray-200 rounded-2xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                      <tr>
+                        <th className="py-2.5 px-3">#</th>
+                        <th className="py-2.5 px-3">Question Prompt</th>
+                        <th className="py-2.5 px-3">Selected Choice</th>
+                        <th className="py-2.5 px-3">Correct Answer</th>
+                        <th className="py-2.5 px-3 text-center">Result</th>
+                        <th className="py-2.5 px-3 text-right">Points</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {(studentReport.question_breakdown || []).map((qb, qIdx) => (
+                        <tr key={qb.question_id || qIdx} className="hover:bg-gray-50/70 transition">
+                          <td className="py-2.5 px-3 font-mono font-bold text-gray-700">{qIdx + 1}</td>
+                          <td className="py-2.5 px-3 font-semibold text-gray-900 max-w-xs truncate">{qb.question_text}</td>
+                          <td className="py-2.5 px-3 text-gray-700 font-medium">{qb.selected_answer}</td>
+                          <td className="py-2.5 px-3 font-medium text-emerald-800">{qb.correct_answer}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
+                                qb.is_correct
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : qb.selected_answer === 'Unattempted'
+                                  ? 'bg-gray-100 text-gray-600'
+                                  : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}
+                            >
+                              {qb.is_correct ? 'Correct' : qb.selected_answer === 'Unattempted' ? 'Skipped' : 'Wrong'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">
+                            {qb.points_awarded} / {qb.points}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

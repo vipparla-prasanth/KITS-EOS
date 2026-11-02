@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
+import { getRankLabel } from '@kits-eos/shared/src/utils/ordinal';
 import { getCoordinatorSessionToken } from '../../utils/coordinatorSession';
+import { CandidateCombobox } from '../results/CandidateCombobox';
 import {
   Trophy,
   Medal,
@@ -28,6 +30,8 @@ import {
   Sparkles,
   UserCheck,
   RotateCcw,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 
 export interface EligibleCandidate {
@@ -121,10 +125,16 @@ export function CoordinatorResultDeclaration({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [resultData, setResultData] = useState<any | null>(null);
 
-  // Form Selections (for unsubmitted / rejected workflow)
-  const [selectedWinnerId, setSelectedWinnerId] = useState<string>('');
-  const [selectedRunnerId, setSelectedRunnerId] = useState<string>('');
-  const [selectedThirdId, setSelectedThirdId] = useState<string>('');
+  // Form Selections (Multi-Rank, Unlimited Winners and Runners)
+  const [declaredRanks, setDeclaredRanks] = useState<Array<{
+    rank: number;
+    rankLabel: string;
+    candidateIds: string[];
+  }>>([
+    { rank: 1, rankLabel: '1st Place (Winner)', candidateIds: [''] },
+    { rank: 2, rankLabel: '2nd Place (Runner-Up)', candidateIds: [''] },
+    { rank: 3, rankLabel: '3rd Place', candidateIds: [''] },
+  ]);
 
   // Confirmation Modal
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
@@ -167,11 +177,27 @@ export function CoordinatorResultDeclaration({
         onStatusChange(data.status);
       }
 
-      // If rejected or not submitted, pre-fill if existing values exist
-      if (data.status === 'REJECTED' || data.status === 'NOT_SUBMITTED') {
-        if (data.winner_team_id) setSelectedWinnerId(data.winner_team_id);
-        if (data.runner_team_id) setSelectedRunnerId(data.runner_team_id);
-        if (data.third_team_id) setSelectedThirdId(data.third_team_id);
+      // If ranks exist in result data, initialize declaredRanks
+      if (data.ranks && Array.isArray(data.ranks) && data.ranks.length > 0) {
+        setDeclaredRanks(
+          data.ranks.map((r: any) => ({
+            rank: r.rank,
+            rankLabel: r.rank_label || getRankLabel(r.rank),
+            candidateIds: r.recipients.map((rec: any) => rec.team_id || rec.id),
+          }))
+        );
+      } else if (data.winner_team_id || data.runner_team_id || data.third_team_id) {
+        const initial: Array<{ rank: number; rankLabel: string; candidateIds: string[] }> = [];
+        if (data.winner_team_id) {
+          initial.push({ rank: 1, rankLabel: '1st Place (Winner)', candidateIds: [data.winner_team_id] });
+        }
+        if (data.runner_team_id) {
+          initial.push({ rank: 2, rankLabel: '2nd Place (Runner-Up)', candidateIds: [data.runner_team_id] });
+        }
+        if (data.third_team_id) {
+          initial.push({ rank: 3, rankLabel: '3rd Place', candidateIds: [data.third_team_id] });
+        }
+        if (initial.length > 0) setDeclaredRanks(initial);
       }
     } catch (err: any) {
       console.error('Fetch result declaration status error:', err);
@@ -286,15 +312,78 @@ export function CoordinatorResultDeclaration({
     });
   }, [resultData?.eligible_participants, rankFilter, certFilter, searchQuery]);
 
-  // Derived candidate selections for form
-  const winnerCandidate = eligibleCandidates.find((c) => c.teamId === selectedWinnerId);
-  const runnerCandidate = eligibleCandidates.find((c) => c.teamId === selectedRunnerId);
-  const thirdCandidate = eligibleCandidates.find((c) => c.teamId === selectedThirdId);
+  // Rank & Candidate management helpers
+  const handleAddRank = () => {
+    const nextRank = declaredRanks.length + 1;
+    setDeclaredRanks(prev => [
+      ...prev,
+      { rank: nextRank, rankLabel: getRankLabel(nextRank), candidateIds: [''] }
+    ]);
+  };
 
-  const availableRunners = eligibleCandidates.filter((c) => c.teamId !== selectedWinnerId);
-  const availableThirds = eligibleCandidates.filter(
-    (c) => c.teamId !== selectedWinnerId && c.teamId !== selectedRunnerId
-  );
+  const handleRemoveRank = (rankNum: number) => {
+    if (declaredRanks.length <= 1) return;
+    setDeclaredRanks(prev => 
+      prev
+        .filter(r => r.rank !== rankNum)
+        .map((r, idx) => ({
+          ...r,
+          rank: idx + 1,
+          rankLabel: r.rank === idx + 1 ? r.rankLabel : getRankLabel(idx + 1),
+        }))
+    );
+  };
+
+  const handleAddCandidateToRank = (rankNum: number) => {
+    setDeclaredRanks(prev => prev.map(r => {
+      if (r.rank !== rankNum) return r;
+      return { ...r, candidateIds: [...r.candidateIds, ''] };
+    }));
+  };
+
+  const handleRemoveCandidateFromRank = (rankNum: number, candIdx: number) => {
+    setDeclaredRanks(prev => prev.map(r => {
+      if (r.rank !== rankNum) return r;
+      const next = r.candidateIds.filter((_, idx) => idx !== candIdx);
+      return { ...r, candidateIds: next.length > 0 ? next : [''] };
+    }));
+  };
+
+  const handleUpdateCandidate = (rankNum: number, candIdx: number, teamId: string) => {
+    setDeclaredRanks(prev => prev.map(r => {
+      if (r.rank !== rankNum) return r;
+      const next = [...r.candidateIds];
+      next[candIdx] = teamId;
+      return { ...r, candidateIds: next };
+    }));
+  };
+
+  // Duplicate candidate detection across all ranks
+  const duplicateTeamIds = useMemo(() => {
+    const seen = new Set<string>();
+    const dupes = new Set<string>();
+    declaredRanks.forEach(r => {
+      r.candidateIds.forEach(id => {
+        if (!id) return;
+        if (seen.has(id)) {
+          dupes.add(id);
+        } else {
+          seen.add(id);
+        }
+      });
+    });
+    return dupes;
+  }, [declaredRanks]);
+
+  const assignedTeamIds = useMemo(() => {
+    const ids = new Set<string>();
+    declaredRanks.forEach(r => {
+      r.candidateIds.forEach(id => {
+        if (id) ids.add(id);
+      });
+    });
+    return ids;
+  }, [declaredRanks]);
 
   const isSingleCompetitor = eligibleCandidates.length === 1;
   const isTeamEvent = participationType === 'TEAM' || participationType === 'BOTH';
@@ -303,19 +392,25 @@ export function CoordinatorResultDeclaration({
     e.preventDefault();
     setSubmitError(null);
 
-    if (!selectedWinnerId) {
-      setSubmitError('Please select a Winner.');
+    if (duplicateTeamIds.size > 0) {
+      setSubmitError('Duplicate candidate detected: A participant or team cannot be assigned to multiple ranks in the same sub-event.');
       return;
     }
 
-    if (!isSingleCompetitor && eligibleCandidates.length >= 2 && !selectedRunnerId) {
-      setSubmitError('Please select a Runner-Up for competitive sub-events.');
+    const rank1 = declaredRanks.find(r => r.rank === 1);
+    const rank1Candidates = (rank1?.candidateIds || []).filter(Boolean);
+    if (rank1Candidates.length === 0) {
+      setSubmitError('Please select at least one 1st Place (Winner) recipient.');
       return;
     }
 
-    if (selectedWinnerId === selectedRunnerId) {
-      setSubmitError('Winner and Runner-Up cannot be the same participant or team.');
-      return;
+    if (!isSingleCompetitor && eligibleCandidates.length >= 2) {
+      const rank2 = declaredRanks.find(r => r.rank === 2);
+      const rank2Candidates = (rank2?.candidateIds || []).filter(Boolean);
+      if (rank2Candidates.length === 0) {
+        setSubmitError('Please select at least one 2nd Place (Runner-Up) recipient for competitive sub-events.');
+        return;
+      }
     }
 
     setIsConfirmModalOpen(true);
@@ -329,12 +424,18 @@ export function CoordinatorResultDeclaration({
       setIsSubmitting(true);
       setSubmitError(null);
 
-      const { data, error: rpcErr } = await supabase.rpc('coordinator_submit_sub_event_result', {
+      const recipients = declaredRanks.flatMap(r =>
+        r.candidateIds.filter(Boolean).map(teamId => ({
+          rank: r.rank,
+          rank_label: r.rankLabel,
+          team_id: teamId,
+        }))
+      );
+
+      const { data, error: rpcErr } = await supabase.rpc('coordinator_submit_sub_event_results_v2', {
         p_token: token,
         p_sub_event_id: subEventId,
-        p_winner_team_id: selectedWinnerId,
-        p_runner_team_id: selectedRunnerId || null,
-        p_third_team_id: selectedThirdId || null,
+        p_recipients: recipients,
       });
 
       if (rpcErr) throw rpcErr;
@@ -343,7 +444,7 @@ export function CoordinatorResultDeclaration({
         throw new Error(data?.error || data?.message || 'Failed to submit result.');
       }
 
-      setSuccessMessage('Result declared and submitted for Administrator review and approval!');
+      setSuccessMessage('Results declared and submitted for Administrator review and approval!');
       setIsConfirmModalOpen(false);
       await fetchStatus();
     } catch (err: any) {
@@ -1841,48 +1942,78 @@ export function CoordinatorResultDeclaration({
             </div>
           </div>
 
-          {/* Submitted Podium Summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-            <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-2xs space-y-1.5">
-              <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
-                Proposed Winner
+          {/* Submitted Standings Summary (Multi-Rank aware) */}
+          {resultData.ranks && Array.isArray(resultData.ranks) && resultData.ranks.length > 0 ? (
+            <div className="space-y-3 pt-2">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-900 block">
+                Proposed Rankings Awaiting Approval ({resultData.ranks.length} Positions):
               </span>
-              <div className="text-base font-black text-gray-900 truncate">
-                {resultData.winner_name || 'Winner Selected'}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {resultData.ranks.map((rg: any) => (
+                  <div key={rg.rank} className="bg-white p-4 rounded-2xl border border-amber-200 shadow-2xs space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                        {rg.rank === 1 ? '🏆 ' : rg.rank === 2 ? '🥈 ' : rg.rank === 3 ? '🥉 ' : '🏅 '}
+                        {rg.rank_label || `${rg.rank}th Place`}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 uppercase">
+                        Pending
+                      </span>
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      {rg.recipients?.map((rec: any, idx: number) => (
+                        <div key={rec.team_id || idx} className="text-xs font-bold text-gray-900 truncate">
+                          {rec.team_name}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <span className="text-[10px] text-gray-400 font-bold uppercase block">
-                Pending Approval
-              </span>
             </div>
-
-            {resultData.runner_name && (
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
               <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-2xs space-y-1.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
-                  Proposed Runner-Up
+                  Proposed Winner
                 </span>
                 <div className="text-base font-black text-gray-900 truncate">
-                  {resultData.runner_name}
+                  {resultData.winner_name || 'Winner Selected'}
                 </div>
                 <span className="text-[10px] text-gray-400 font-bold uppercase block">
                   Pending Approval
                 </span>
               </div>
-            )}
 
-            {resultData.third_name && (
-              <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-2xs space-y-1.5">
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
-                  Proposed 3rd Place
-                </span>
-                <div className="text-base font-black text-gray-900 truncate">
-                  {resultData.third_name}
+              {resultData.runner_name && (
+                <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-2xs space-y-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
+                    Proposed Runner-Up
+                  </span>
+                  <div className="text-base font-black text-gray-900 truncate">
+                    {resultData.runner_name}
+                  </div>
+                  <span className="text-[10px] text-gray-400 font-bold uppercase block">
+                    Pending Approval
+                  </span>
                 </div>
-                <span className="text-[10px] text-gray-400 font-bold uppercase block">
-                  Pending Approval
-                </span>
-              </div>
-            )}
-          </div>
+              )}
+
+              {resultData.third_name && (
+                <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-2xs space-y-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
+                    Proposed 3rd Place
+                  </span>
+                  <div className="text-base font-black text-gray-900 truncate">
+                    {resultData.third_name}
+                  </div>
+                  <span className="text-[10px] text-gray-400 font-bold uppercase block">
+                    Pending Approval
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1938,18 +2069,29 @@ export function CoordinatorResultDeclaration({
               </p>
             </div>
           ) : (
-            /* Result Declaration Form */
+            /* Result Declaration Form (Multi-Rank, Unlimited Winners & Runners) */
             <form onSubmit={handleOpenConfirmation} className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200 shadow-2xs space-y-6">
-              <div className="space-y-1 border-b border-gray-100 pb-4">
-                <h4 className="text-sm font-black text-gray-900 tracking-tight flex items-center gap-2">
-                  <Award className="h-4 w-4 text-kits-red" />
-                  <span>
-                    {currentStatus === 'REJECTED' ? 'Revise Result Declaration' : 'Declare Sub-Event Results'}
-                  </span>
-                </h4>
-                <p className="text-xs text-gray-500 font-medium">
-                  Select the verified Winner and Runner-Up from attended candidates. Submitting will send the result to Administrators for final review and achievement certificate issuance.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                <div>
+                  <h4 className="text-sm font-black text-gray-900 tracking-tight flex items-center gap-2">
+                    <Award className="h-4 w-4 text-kits-red" />
+                    <span>
+                      {currentStatus === 'REJECTED' ? 'Revise Result Declaration' : 'Declare Sub-Event Results'}
+                    </span>
+                  </h4>
+                  <p className="text-xs text-gray-500 font-medium mt-0.5">
+                    Select verified winners and runners-up from attended candidates. You can add multiple recipients per rank and unlimited ranked positions.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddRank}
+                  className="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5 text-kits-red" />
+                  <span>Add Rank / Position</span>
+                </button>
               </div>
 
               {submitError && (
@@ -1959,119 +2101,110 @@ export function CoordinatorResultDeclaration({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                {/* 1. Winner Selection */}
-                <div className="space-y-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-gray-900 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-kits-red">
-                      <Trophy className="h-3.5 w-3.5" />
-                      1st Place — Winner <span className="text-kits-red">*</span>
-                    </span>
-                    <span className="text-[10px] text-gray-400 font-bold">Mandatory</span>
-                  </label>
-
-                  <select
-                    value={selectedWinnerId}
-                    onChange={(e) => setSelectedWinnerId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:bg-white focus:border-kits-red focus:ring-1 focus:ring-kits-red cursor-pointer"
-                    required
-                  >
-                    <option value="">— Select Winner —</option>
-                    {eligibleCandidates.map((c) => (
-                      <option key={c.teamId} value={c.teamId}>
-                        {c.teamName} — {c.leaderCollege} {c.isTeam ? `(${c.attendedCount} attended)` : ''}
-                      </option>
-                    ))}
-                  </select>
-
-                  {winnerCandidate && (
-                    <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-[11px] space-y-1">
-                      <div className="font-bold text-gray-900 truncate">
-                        {winnerCandidate.teamName}
-                      </div>
-                      <div className="text-gray-500 flex items-center gap-1 truncate">
-                        <Building2 className="h-3 w-3 shrink-0" />
-                        <span>{winnerCandidate.leaderCollege}</span>
-                      </div>
-                    </div>
-                  )}
+              {duplicateTeamIds.size > 0 && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-bold flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                  <span>A candidate or team cannot be assigned to multiple ranks in the same sub-event. Please resolve duplicate selections.</span>
                 </div>
+              )}
 
-                {/* 2. Runner-Up Selection */}
-                <div className="space-y-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-gray-900 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-kits-blue">
-                      <Medal className="h-3.5 w-3.5" />
-                      2nd Place — Runner-Up {!isSingleCompetitor && <span className="text-kits-red">*</span>}
-                    </span>
-                    <span className="text-[10px] text-gray-400 font-bold">
-                      {isSingleCompetitor ? 'Single Competitor Event' : 'Mandatory'}
-                    </span>
-                  </label>
+              {/* Multi-Rank Groups Builder */}
+              <div className="space-y-6">
+                {declaredRanks.map((rGroup) => {
+                  const isWinnerRank = rGroup.rank === 1;
+                  const isRunnerRank = rGroup.rank === 2;
 
-                  {isSingleCompetitor ? (
-                    <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-500 font-medium">
-                      Not applicable — only 1 attended competitor in this sub-event. Winner-only result supported.
-                    </div>
-                  ) : (
-                    <>
-                      <select
-                        value={selectedRunnerId}
-                        onChange={(e) => setSelectedRunnerId(e.target.value)}
-                        disabled={!selectedWinnerId}
-                        className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:bg-white focus:border-kits-blue focus:ring-1 focus:ring-kits-blue disabled:opacity-50 cursor-pointer"
-                        required
-                      >
-                        <option value="">— Select Runner-Up —</option>
-                        {availableRunners.map((c) => (
-                          <option key={c.teamId} value={c.teamId}>
-                            {c.teamName} — {c.leaderCollege} {c.isTeam ? `(${c.attendedCount} attended)` : ''}
-                          </option>
-                        ))}
-                      </select>
-
-                      {runnerCandidate && (
-                        <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-[11px] space-y-1">
-                          <div className="font-bold text-gray-900 truncate">
-                            {runnerCandidate.teamName}
-                          </div>
-                          <div className="text-gray-500 flex items-center gap-1 truncate">
-                            <Building2 className="h-3 w-3 shrink-0" />
-                            <span>{runnerCandidate.leaderCollege}</span>
-                          </div>
+                  return (
+                    <div key={rGroup.rank} className="p-5 bg-gray-50/70 rounded-2xl border border-gray-200 space-y-4">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                            isWinnerRank
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : isRunnerRank
+                              ? 'bg-blue-100 text-kits-blue border border-blue-300'
+                              : 'bg-purple-100 text-purple-900 border border-purple-300'
+                          }`}>
+                            {isWinnerRank ? <Trophy className="h-3 w-3 text-amber-600" /> : isRunnerRank ? <Medal className="h-3 w-3 text-kits-blue" /> : <Award className="h-3 w-3 text-purple-600" />}
+                            {rGroup.rankLabel}
+                          </span>
+                          <span className="text-[10px] text-gray-400 font-bold">
+                            {isWinnerRank ? 'Mandatory' : isRunnerRank && !isSingleCompetitor ? 'Mandatory' : 'Optional'}
+                          </span>
                         </div>
-                      )}
-                    </>
-                  )}
-                </div>
 
-                {/* 3. Optional Third Place Selection */}
-                <div className="space-y-2 sm:col-span-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-gray-900 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-amber-700">
-                      <Award className="h-3.5 w-3.5" />
-                      3rd Place (Optional)
-                    </span>
-                    <span className="text-[10px] text-gray-400 font-bold">Optional</span>
-                  </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleAddCandidateToRank(rGroup.rank)}
+                            className="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg text-[11px] font-bold border border-gray-200 transition cursor-pointer flex items-center gap-1"
+                            title="Add Co-Recipient sharing this rank"
+                          >
+                            <Plus className="h-3 w-3 text-gray-500" />
+                            <span>Add Recipient</span>
+                          </button>
 
-                  <select
-                    value={selectedThirdId}
-                    onChange={(e) => setSelectedThirdId(e.target.value)}
-                    disabled={!selectedWinnerId || (!isSingleCompetitor && !selectedRunnerId)}
-                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 focus:bg-white focus:border-amber-500 focus:ring-1 focus:ring-amber-500 disabled:opacity-50 cursor-pointer"
-                  >
-                    <option value="">— None / Skip Third Place —</option>
-                    {availableThirds.map((c) => (
-                      <option key={c.teamId} value={c.teamId}>
-                        {c.teamName} — {c.leaderCollege} {c.isTeam ? `(${c.attendedCount} attended)` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                          {declaredRanks.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRank(rGroup.rank)}
+                              className="p-1 rounded-lg hover:bg-red-50 text-gray-400 hover:text-kits-red transition cursor-pointer"
+                              title="Remove this rank position"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Candidate Pickers for this rank */}
+                      <div className="space-y-3">
+                        {rGroup.candidateIds.map((candId, cIdx) => {
+                          const isDupe = candId && duplicateTeamIds.has(candId);
+
+                          return (
+                            <div key={cIdx} className={`p-3 bg-white rounded-xl border transition space-y-2 ${
+                              isDupe ? 'border-red-400 ring-1 ring-red-400 bg-red-50/30' : 'border-gray-200'
+                            }`}>
+                              <div className="flex items-center gap-2">
+                                <CandidateCombobox
+                                  candidates={eligibleCandidates}
+                                  selectedId={candId}
+                                  onSelect={(newTeamId) => handleUpdateCandidate(rGroup.rank, cIdx, newTeamId)}
+                                  disabledTeamIds={assignedTeamIds}
+                                  rankNumber={rGroup.rank}
+                                  rankLabel={rGroup.rankLabel}
+                                  placeholder={`Search ${rGroup.rankLabel} candidate / team...`}
+                                />
+
+                                {rGroup.candidateIds.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveCandidateFromRank(rGroup.rank, cIdx)}
+                                    className="p-2 rounded-xl text-gray-400 hover:text-kits-red hover:bg-red-50 transition cursor-pointer shrink-0"
+                                    title="Remove recipient from this rank"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {isDupe && (
+                                <div className="text-[10px] text-red-600 font-bold flex items-center gap-1">
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                  <span>Duplicate Selection: This candidate is assigned to multiple ranks.</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Action Buttons */}
+              {/* Form Action Footer */}
               <div className="pt-4 border-t border-gray-100 flex items-center justify-between flex-wrap gap-3">
                 <div className="flex items-center gap-1.5 text-[11px] text-gray-500 font-medium">
                   <HelpCircle className="h-4 w-4 text-gray-400 shrink-0" />
@@ -2082,7 +2215,7 @@ export function CoordinatorResultDeclaration({
 
                 <button
                   type="submit"
-                  disabled={!selectedWinnerId || (!isSingleCompetitor && !selectedRunnerId)}
+                  disabled={duplicateTeamIds.size > 0 || isSubmitting}
                   className="px-5 py-2.5 rounded-xl bg-kits-red hover:bg-red-700 text-white text-xs font-black transition shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
@@ -2134,49 +2267,42 @@ export function CoordinatorResultDeclaration({
             )}
 
             {/* Selected Candidates Summary */}
-            <div className="space-y-3 text-xs">
-              {/* Winner */}
-              <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">
-                  🏆 Winner (1st Place)
-                </span>
-                <div className="text-sm font-black text-emerald-950">
-                  {winnerCandidate?.teamName}
-                </div>
-                <div className="text-[11px] text-emerald-800 font-medium">
-                  {winnerCandidate?.leaderCollege} {winnerCandidate?.isTeam ? `• ${winnerCandidate.attendedCount} attended` : ''}
-                </div>
-              </div>
+            <div className="space-y-3 text-xs max-h-72 overflow-y-auto pr-1">
+              {declaredRanks.map((rGroup) => {
+                const candidatesForRank = rGroup.candidateIds
+                  .filter(Boolean)
+                  .map(id => eligibleCandidates.find(c => c.teamId === id))
+                  .filter(Boolean) as EligibleCandidate[];
 
-              {/* Runner */}
-              {runnerCandidate && (
-                <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-1">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-800 block">
-                    🥈 Runner-Up (2nd Place)
-                  </span>
-                  <div className="text-sm font-black text-blue-950">
-                    {runnerCandidate.teamName}
-                  </div>
-                  <div className="text-[11px] text-blue-800 font-medium">
-                    {runnerCandidate.leaderCollege} {runnerCandidate.isTeam ? `• ${runnerCandidate.attendedCount} attended` : ''}
-                  </div>
-                </div>
-              )}
+                if (candidatesForRank.length === 0) return null;
 
-              {/* Third */}
-              {thirdCandidate && (
-                <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-1">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
-                    🥉 3rd Place
-                  </span>
-                  <div className="text-sm font-black text-amber-950">
-                    {thirdCandidate.teamName}
+                return (
+                  <div key={rGroup.rank} className="p-4 bg-gray-50/80 border border-gray-200 rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-700 flex items-center gap-1">
+                        {rGroup.rank === 1 ? '🏆 ' : rGroup.rank === 2 ? '🥈 ' : rGroup.rank === 3 ? '🥉 ' : '🏅 '}
+                        {rGroup.rankLabel}
+                      </span>
+                      <span className="text-[10px] font-bold text-gray-400">
+                        {candidatesForRank.length} Recipient{candidatesForRank.length !== 1 ? 's' : ''}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {candidatesForRank.map((cand) => (
+                        <div key={cand.teamId} className="p-2.5 bg-white rounded-xl border border-gray-100">
+                          <div className="text-sm font-black text-gray-900">
+                            {cand.teamName}
+                          </div>
+                          <div className="text-[11px] text-gray-500 font-medium">
+                            {cand.leaderCollege} {cand.isTeam ? `• ${cand.attendedCount} attended` : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-amber-800 font-medium">
-                    {thirdCandidate.leaderCollege}
-                  </div>
-                </div>
-              )}
+                );
+              })}
             </div>
 
             <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-[11px] text-gray-600 font-medium leading-relaxed">

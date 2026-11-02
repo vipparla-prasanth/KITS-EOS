@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Trophy,
   Medal,
   Sparkles,
-  Zap,
   Target,
   RotateCcw,
   Award,
   Crown,
 } from 'lucide-react';
+import { calculateCompetitionRanking } from '@kits-eos/shared';
+
+import { LeaderboardCelebration } from './LeaderboardCelebration';
 
 export interface PodiumEntry {
   rank: number;
@@ -25,11 +27,13 @@ interface KahootPodiumProps {
   entries: PodiumEntry[];
   isFinalized?: boolean;
   onReplayAnimation?: () => void;
+  assessmentId?: string;
 }
 
 export function KahootPodium({
   entries,
   isFinalized = false,
+  assessmentId,
 }: KahootPodiumProps) {
   const [animationKey, setAnimationKey] = useState<number>(0);
 
@@ -51,20 +55,57 @@ export function KahootPodium({
     );
   }
 
-  // Identify top 3 candidates
-  const first = entries[0] || null;
-  const second = entries[1] || null;
-  const third = entries[2] || null;
+  // Standard competition ranking and tie checking based on Total Score
+  const rankedEntries = useMemo(() => {
+    return calculateCompetitionRanking(entries);
+  }, [entries]);
 
-  // Check for ties in top 3
-  const isTie1_2 = first && second && first.score === second.score;
-  const isTie2_3 = second && third && second.score === third.score;
+  // Medal podium candidates: all candidates whose competition rank <= 3 (DEF-02)
+  // When ties exist (e.g. 2 candidates tied for 1st), all tied candidates share equal pedestal presentation.
+  const podiumEntries = useMemo(() => {
+    const medals = rankedEntries.filter((e) => e.rank <= 3);
+    return medals.length > 0 ? medals : rankedEntries.slice(0, 3);
+  }, [rankedEntries]);
 
-  // Remaining participants for ranks 4+
-  const runnersUp = entries.slice(3);
+  // Remaining participants for ranks > 3 (or not on podium)
+  const runnersUp = useMemo(() => {
+    return rankedEntries.filter((e) => !podiumEntries.includes(e));
+  }, [rankedEntries, podiumEntries]);
+
+  // Visual layout ordering for podium stage
+  const podiumDisplayList = useMemo(() => {
+    if (podiumEntries.length <= 1) return podiumEntries;
+    if (podiumEntries.length === 2) {
+      // Classic 2-person layout: if ranks 1 and 2, Silver (2) left, Gold (1) right
+      if (podiumEntries[0].rank === 1 && podiumEntries[1].rank === 2) {
+        return [podiumEntries[1], podiumEntries[0]];
+      }
+      return podiumEntries;
+    }
+    if (podiumEntries.length === 3) {
+      // Standard Kahoot 1, 2, 3: Silver (2) Left, Gold (1) Center, Bronze (3) Right
+      if (podiumEntries[0].rank === 1 && podiumEntries[1].rank === 2 && podiumEntries[2].rank === 3) {
+        return [podiumEntries[1], podiumEntries[0], podiumEntries[2]];
+      }
+      // Tied 2nd: Silver (2) Left, Gold (1) Center, Silver (2) Right
+      if (podiumEntries[0].rank === 1 && podiumEntries[1].rank === 2 && podiumEntries[2].rank === 2) {
+        return [podiumEntries[1], podiumEntries[0], podiumEntries[2]];
+      }
+      // Tied 1st: Gold (1) Left, Gold (1) Center, Bronze (3) Right
+      if (podiumEntries[0].rank === 1 && podiumEntries[1].rank === 1 && podiumEntries[2].rank === 3) {
+        return [podiumEntries[0], podiumEntries[1], podiumEntries[2]];
+      }
+    }
+    return podiumEntries;
+  }, [podiumEntries]);
 
   return (
-    <div className="space-y-8" key={animationKey}>
+    <div className="space-y-8 relative" key={animationKey}>
+      <LeaderboardCelebration
+        assessmentId={assessmentId || 'live-host'}
+        isRevealed={isFinalized || entries.length > 0}
+        replayTrigger={animationKey}
+      />
       {/* Header with status badge & animation replay trigger */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-gradient-to-r from-gray-900 via-[#003366] to-gray-900 text-white p-5 rounded-3xl shadow-lg border border-gray-800">
         <div>
@@ -80,7 +121,7 @@ export function KahootPodium({
             </h3>
           </div>
           <p className="text-xs text-gray-300 mt-1">
-            Visual hierarchy honoring top performers based on Question Points and EOS Speed Bonus.
+            Visual hierarchy honoring top performers based on Total Score.
           </p>
         </div>
 
@@ -99,75 +140,61 @@ export function KahootPodium({
         {/* Subtle decorative background glow */}
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-48 bg-amber-400/10 blur-3xl pointer-events-none rounded-full" />
 
-        {/* Dynamic Podium Layout: 1, 2, or 3+ participants */}
-        {entries.length === 1 && first && (
-          // Single participant layout
+        {/* Dynamic Podium Layout: Tied candidates share equal pedestal heights */}
+        {podiumDisplayList.length === 1 && (
           <div className="max-w-xs mx-auto flex flex-col items-center">
-            <PodiumPedestal
-              entry={first}
-              place="GOLD"
-              heightClass="h-64 sm:h-72"
-              delayClass="animate-podium-first"
-              isTied={false}
-            />
+            {(() => {
+              const item = podiumDisplayList[0];
+              const cfg = getPedestalConfig(item.rank);
+              return (
+                <PodiumPedestal
+                  entry={item}
+                  place={cfg.place}
+                  heightClass="h-64 sm:h-72"
+                  delayClass={cfg.delayClass}
+                  isTied={item.is_tied}
+                />
+              );
+            })()}
           </div>
         )}
 
-        {entries.length === 2 && first && second && (
-          // Two participants layout
-          <div className="max-w-md mx-auto grid grid-cols-2 items-end gap-4 sm:gap-6">
-            <PodiumPedestal
-              entry={second}
-              place="SILVER"
-              heightClass="h-52 sm:h-60"
-              delayClass="animate-podium-second"
-              isTied={isTie1_2}
-            />
-            <PodiumPedestal
-              entry={first}
-              place="GOLD"
-              heightClass="h-64 sm:h-72"
-              delayClass="animate-podium-first"
-              isTied={isTie1_2}
-            />
+        {podiumDisplayList.length === 2 && (
+          <div className="max-w-md mx-auto flex items-end justify-center gap-4 sm:gap-6">
+            {podiumDisplayList.map((item, idx) => {
+              const cfg = getPedestalConfig(item.rank);
+              const hClass = item.rank === 1 ? 'h-64 sm:h-72' : 'h-52 sm:h-60';
+              return (
+                <div key={`${item.student_name}_${idx}`} className="flex-1 max-w-[200px]">
+                  <PodiumPedestal
+                    entry={item}
+                    place={cfg.place}
+                    heightClass={hClass}
+                    delayClass={cfg.delayClass}
+                    isTied={item.is_tied}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 
-        {entries.length >= 3 && first && second && third && (
-          // Full 3-podium Kahoot visual hierarchy: Silver (Left, 2nd), Gold (Center, 1st), Bronze (Right, 3rd)
-          <div className="max-w-3xl mx-auto grid grid-cols-3 items-end gap-2.5 sm:gap-6 pt-4">
-            {/* 2nd Place: Silver on the Left */}
-            <div className="order-1">
-              <PodiumPedestal
-                entry={second}
-                place="SILVER"
-                heightClass="h-48 sm:h-56"
-                delayClass="animate-podium-second"
-                isTied={isTie1_2}
-              />
-            </div>
-
-            {/* 1st Place: Gold in the Center */}
-            <div className="order-2">
-              <PodiumPedestal
-                entry={first}
-                place="GOLD"
-                heightClass="h-64 sm:h-76"
-                delayClass="animate-podium-first"
-                isTied={isTie1_2}
-              />
-            </div>
-
-            {/* 3rd Place: Bronze on the Right */}
-            <div className="order-3">
-              <PodiumPedestal
-                entry={third}
-                place="BRONZE"
-                heightClass="h-36 sm:h-44"
-                delayClass="animate-podium-third"
-                isTied={isTie2_3}
-              />
-            </div>
+        {podiumDisplayList.length >= 3 && (
+          <div className="max-w-3xl mx-auto flex items-end justify-center gap-2.5 sm:gap-6 pt-4">
+            {podiumDisplayList.map((item, idx) => {
+              const cfg = getPedestalConfig(item.rank);
+              return (
+                <div key={`${item.student_name}_${idx}`} className="flex-1 max-w-[220px]">
+                  <PodiumPedestal
+                    entry={item}
+                    place={cfg.place}
+                    heightClass={cfg.heightClass}
+                    delayClass={cfg.delayClass}
+                    isTied={item.is_tied}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -195,36 +222,32 @@ export function KahootPodium({
                   <th className="py-3 px-4 w-16 text-center">Rank</th>
                   <th className="py-3 px-4">Candidate</th>
                   <th className="py-3 px-4 text-right">Question Pts</th>
-                  <th className="py-3 px-4 text-right">EOS Speed Bonus</th>
                   <th className="py-3 px-4 text-right font-black">Total Score</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {runnersUp.map((entry) => {
+                {runnersUp.map((entry, rIdx) => {
                   const qPts = entry.question_score ?? entry.score;
-                  const bonusPts = entry.eos_points ?? entry.speed_bonus_score ?? 0;
+                  const isTied = (entry as any).is_tied;
                   return (
-                    <tr key={entry.rank} className="hover:bg-gray-50/80 transition">
+                    <tr key={`${entry.rank}_${entry.student_name}_${rIdx}`} className="hover:bg-gray-50/80 transition">
                       <td className="py-3 px-4 text-center">
-                        <span className="w-6 h-6 rounded-lg bg-gray-100 text-gray-700 font-bold font-mono text-xs inline-flex items-center justify-center">
-                          #{entry.rank}
-                        </span>
+                        <div className="flex items-center justify-center space-x-1.5">
+                          <span className="w-6 h-6 rounded-lg bg-gray-100 text-gray-700 font-bold font-mono text-xs inline-flex items-center justify-center">
+                            {entry.rank}
+                          </span>
+                          {isTied && (
+                            <span className="text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1 py-0.2 rounded uppercase tracking-wider">
+                              Tied
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-semibold text-gray-900">
                         {entry.student_name}
                       </td>
                       <td className="py-3 px-4 text-right font-mono text-gray-600">
                         {qPts} pts
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono">
-                        {bonusPts > 0 ? (
-                          <span className="inline-flex items-center text-amber-600 font-bold">
-                            <Zap className="w-3 h-3 mr-0.5 text-amber-500" />
-                            +{bonusPts}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400">0</span>
-                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-black text-gray-900 text-sm">
                         {entry.score} pts
@@ -239,6 +262,36 @@ export function KahootPodium({
       )}
     </div>
   );
+}
+
+// ============================================================================
+// Pedestal Configuration Helper (DEF-02)
+// ============================================================================
+
+export function getPedestalConfig(rank: number): {
+  place: 'GOLD' | 'SILVER' | 'BRONZE';
+  heightClass: string;
+  delayClass: string;
+} {
+  if (rank === 1) {
+    return {
+      place: 'GOLD',
+      heightClass: 'h-64 sm:h-76',
+      delayClass: 'animate-podium-first',
+    };
+  }
+  if (rank === 2) {
+    return {
+      place: 'SILVER',
+      heightClass: 'h-48 sm:h-56',
+      delayClass: 'animate-podium-second',
+    };
+  }
+  return {
+    place: 'BRONZE',
+    heightClass: 'h-36 sm:h-44',
+    delayClass: 'animate-podium-third',
+  };
 }
 
 // ============================================================================
@@ -264,7 +317,6 @@ function PodiumPedestal({
   const isSilver = place === 'SILVER';
 
   const qScore = entry.question_score ?? entry.score;
-  const speedBonus = entry.eos_points ?? entry.speed_bonus_score ?? 0;
 
   // Theming & Accents
   const theme = isGold
@@ -332,19 +384,13 @@ function PodiumPedestal({
           <span className="text-[10px] uppercase font-bold text-gray-500">pts</span>
         </div>
 
-        {/* Breakdown Tag (Question Points + EOS Speed Bonus) */}
+        {/* Breakdown Tag (Question Points) */}
         <div className="flex flex-col items-center gap-0.5 mt-1">
           <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] sm:text-[10px] font-mono">
             <span className="inline-flex items-center text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded-md border border-gray-200" title="Question points">
               <Target className="w-2.5 h-2.5 mr-0.5 text-gray-500" />
               {qScore}
             </span>
-            {speedBonus > 0 && (
-              <span className="inline-flex items-center text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-200 font-bold" title="EOS speed bonus">
-                <Zap className="w-2.5 h-2.5 mr-0.5 text-amber-500" />
-                +{speedBonus}
-              </span>
-            )}
           </div>
           {isTied && (
             <span className="text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded-full uppercase tracking-wider">
@@ -363,12 +409,13 @@ function PodiumPedestal({
 
         {/* Giant Rank Number on Pedestal Face */}
         <span className="text-4xl sm:text-6xl font-black text-white/90 drop-shadow-sm font-mono tracking-tighter">
-          {theme.rankNumber}
+          {entry.rank ?? theme.rankNumber}
         </span>
 
         {/* Place Pill */}
-        <span className="mt-1 px-2 py-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-white/80 bg-black/15 rounded-full backdrop-blur-xs">
-          {place}
+        <span className="mt-1 px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-white/90 bg-black/20 rounded-full backdrop-blur-xs flex items-center gap-1">
+          <span>{place}</span>
+          {isTied && <span className="text-amber-300 font-extrabold">• TIED</span>}
         </span>
 
         {/* Decorative subtle star sparkles for 1st place */}

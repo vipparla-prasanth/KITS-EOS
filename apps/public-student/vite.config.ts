@@ -24,6 +24,12 @@ export default defineConfig({
           if (id.includes('node_modules/@supabase/')) {
             return 'vendor-supabase';
           }
+          if (id.includes('node_modules/exceljs/') || id.includes('node_modules/jspdf/') || id.includes('node_modules/html2canvas/')) {
+            return 'vendor-export';
+          }
+          if (id.includes('node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
         },
       },
     },

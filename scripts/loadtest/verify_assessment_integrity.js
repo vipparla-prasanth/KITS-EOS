@@ -89,6 +89,12 @@ async function verifyIntegrity() {
   const terminalAttempts = attempts.filter(a => ['SUBMITTED', 'EXPIRED', 'TERMINATED'].includes(a.status));
   recordTest('State', 'All attempts reached terminal status', terminalAttempts.length === attempts.length, `${terminalAttempts.length}/${attempts.length}`);
 
+  // Verify attempt foreign key binding to real public users
+  const { data: validUsers } = await supabase.from('users').select('id');
+  const validUserIds = new Set((validUsers || []).map(u => u.id));
+  const orphanedAttempts = attempts.filter(a => !validUserIds.has(a.student_id));
+  recordTest('State', 'All attempts bound to valid registered students (Zero orphans)', orphanedAttempts.length === 0, `Orphaned: ${orphanedAttempts.length}`);
+
   // --------------------------------------------------------------------------
   // SUITE 3: Idempotency & Zero Duplicate Audit/Leaderboard Events
   // --------------------------------------------------------------------------

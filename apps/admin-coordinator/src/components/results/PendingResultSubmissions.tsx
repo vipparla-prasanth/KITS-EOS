@@ -416,18 +416,66 @@ export function PendingResultSubmissions({
 
                   {/* Winner */}
                   <td className="py-3.5 px-4">
-                    <div className="font-bold text-gray-900 flex items-center gap-1.5">
-                      <span className="text-emerald-600 font-black">🏆</span>
-                      <span className="truncate max-w-[150px]">{sub.winner.team_name}</span>
-                    </div>
-                    <div className="text-[10px] text-gray-500 truncate max-w-[150px]">
-                      {sub.winner.leader_college}
-                    </div>
+                    {sub.ranks && sub.ranks.length > 0 && sub.ranks.find(r => r.rank === 1) ? (
+                      (() => {
+                        const rank1 = sub.ranks.find(r => r.rank === 1)!;
+                        const first = rank1.recipients[0];
+                        const extraCount = rank1.recipients.length - 1;
+                        return (
+                          <div>
+                            <div className="font-bold text-gray-900 flex items-center gap-1.5">
+                              <span className="text-emerald-600 font-black">🏆</span>
+                              <span className="truncate max-w-[150px]">{first?.team_name || sub.winner.team_name}</span>
+                              {extraCount > 0 && (
+                                <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded text-[9px] font-black shrink-0">
+                                  +{extraCount}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-gray-500 truncate max-w-[150px]">
+                              {first?.leader_college || sub.winner.leader_college}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <div>
+                        <div className="font-bold text-gray-900 flex items-center gap-1.5">
+                          <span className="text-emerald-600 font-black">🏆</span>
+                          <span className="truncate max-w-[150px]">{sub.winner.team_name}</span>
+                        </div>
+                        <div className="text-[10px] text-gray-500 truncate max-w-[150px]">
+                          {sub.winner.leader_college}
+                        </div>
+                      </div>
+                    )}
                   </td>
 
                   {/* Runner */}
                   <td className="py-3.5 px-4">
-                    {sub.runner ? (
+                    {sub.ranks && sub.ranks.length > 0 && sub.ranks.find(r => r.rank === 2) ? (
+                      (() => {
+                        const rank2 = sub.ranks.find(r => r.rank === 2)!;
+                        const first = rank2.recipients[0];
+                        const extraCount = rank2.recipients.length - 1;
+                        return (
+                          <div>
+                            <div className="font-bold text-gray-900 flex items-center gap-1.5">
+                              <span className="text-slate-500 font-black">🥈</span>
+                              <span className="truncate max-w-[150px]">{first?.team_name || (sub.runner ? sub.runner.team_name : 'Runner-Up')}</span>
+                              {extraCount > 0 && (
+                                <span className="px-1.5 py-0.2 bg-blue-100 text-kits-blue rounded text-[9px] font-black shrink-0">
+                                  +{extraCount}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-gray-500 truncate max-w-[150px]">
+                              {first?.leader_college || (sub.runner ? sub.runner.leader_college : '')}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : sub.runner ? (
                       <div>
                         <div className="font-bold text-gray-900 flex items-center gap-1.5">
                           <span className="text-slate-500 font-black">🥈</span>
@@ -651,93 +699,171 @@ export function PendingResultSubmissions({
                 </div>
               )}
 
-              {/* 1. Winner Team / Participant Card */}
-              <div className="p-5 bg-emerald-50/50 border border-emerald-200 rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-600 text-white">
-                    🏆 Proposed Winner (1st Place)
-                  </span>
-                  <span className="text-xs font-bold text-emerald-900">
-                    Leader: {selectedSubmission.winner.leader_name}
-                  </span>
-                </div>
-
-                <div className="text-base font-black text-gray-900">
-                  {selectedSubmission.winner.team_name}
-                </div>
-
-                <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
-                  <Building2 className="h-3.5 w-3.5 text-gray-400" />
-                  <span>{selectedSubmission.winner.leader_college}</span>
-                </div>
-
-                {/* Member Roster with Individual Colleges */}
-                <div>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
-                    Team Members & Attendance Verification:
-                  </span>
-                  {renderMemberRoster(selectedSubmission.winner.members)}
-                </div>
-              </div>
-
-              {/* 2. Runner Team / Participant Card */}
-              {selectedSubmission.runner && (
-                <div className="p-5 bg-blue-50/50 border border-blue-200 rounded-2xl space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-700 text-white">
-                      🥈 Proposed Runner-Up (2nd Place)
+              {/* Multi-Rank or Legacy Podium Display */}
+              {selectedSubmission.ranks && selectedSubmission.ranks.length > 0 ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-gray-700">
+                      Proposed Multi-Rank Standings ({selectedSubmission.ranks.length} Ranks)
                     </span>
-                    <span className="text-xs font-bold text-blue-900">
-                      Leader: {selectedSubmission.runner.leader_name}
+                    <span className="text-[11px] font-bold text-gray-500">
+                      {selectedSubmission.ranks.reduce((acc, r) => acc + r.recipients.length, 0)} Total Candidates
                     </span>
                   </div>
 
-                  <div className="text-base font-black text-gray-900">
-                    {selectedSubmission.runner.team_name}
-                  </div>
+                  {selectedSubmission.ranks.map((rg) => (
+                    <div key={rg.rank} className="p-4 bg-gray-50/80 border border-gray-200 rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                          rg.rank === 1
+                            ? 'bg-amber-500 text-white'
+                            : rg.rank === 2
+                            ? 'bg-blue-600 text-white'
+                            : rg.rank === 3
+                            ? 'bg-purple-600 text-white'
+                            : 'bg-gray-800 text-white'
+                        }`}>
+                          {rg.rank === 1 ? '🏆 ' : rg.rank === 2 ? '🥈 ' : rg.rank === 3 ? '🥉 ' : '🏅 '}
+                          {rg.rank_label || `${rg.rank}th Place`}
+                        </span>
+                        <span className="text-[11px] font-bold text-gray-500">
+                          {rg.recipients.length} Recipient{rg.recipients.length !== 1 ? 's' : ''}
+                        </span>
+                      </div>
 
-                  <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
-                    <Building2 className="h-3.5 w-3.5 text-gray-400" />
-                    <span>{selectedSubmission.runner.leader_college}</span>
-                  </div>
+                      <div className="space-y-3">
+                        {rg.recipients.map((rec, rIdx) => (
+                          <div key={rec.team_id || rIdx} className="p-4 bg-white rounded-xl border border-gray-200 space-y-2.5 shadow-2xs">
+                            <div className="flex items-center justify-between">
+                              <div className="text-sm font-black text-gray-900">
+                                {rec.team_name}
+                              </div>
+                              <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
+                                rec.is_team ? 'bg-blue-100 text-kits-blue' : 'bg-gray-100 text-gray-700'
+                              }`}>
+                                {rec.is_team ? 'TEAM' : 'SOLO'}
+                              </span>
+                            </div>
 
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
-                      Team Members & Attendance Verification:
-                    </span>
-                    {renderMemberRoster(selectedSubmission.runner.members)}
-                  </div>
+                            <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium flex-wrap">
+                              <Building2 className="h-3.5 w-3.5 text-gray-400" />
+                              <span>{rec.leader_college || 'KITS'}</span>
+                              {rec.leader_name && (
+                                <>
+                                  <span className="text-gray-300">•</span>
+                                  <span>Leader: <strong>{rec.leader_name}</strong></span>
+                                </>
+                              )}
+                              {rec.leader_roll && (
+                                <span className="text-gray-400 font-mono">({rec.leader_roll})</span>
+                              )}
+                            </div>
+
+                            {rec.members && rec.members.length > 0 && (
+                              <div>
+                                <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
+                                  Team Members & Attendance:
+                                </span>
+                                {renderMemberRoster(rec.members)}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              )}
+              ) : (
+                <>
+                  {/* 1. Winner Team / Participant Card */}
+                  <div className="p-5 bg-emerald-50/50 border border-emerald-200 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-600 text-white">
+                        🏆 Proposed Winner (1st Place)
+                      </span>
+                      <span className="text-xs font-bold text-emerald-900">
+                        Leader: {selectedSubmission.winner.leader_name}
+                      </span>
+                    </div>
 
-              {/* 3. Third Place Team Card (if present) */}
-              {selectedSubmission.third && (
-                <div className="p-5 bg-amber-50/50 border border-amber-200 rounded-2xl space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-600 text-white">
-                      🥉 Proposed 3rd Place
-                    </span>
-                    <span className="text-xs font-bold text-amber-900">
-                      Leader: {selectedSubmission.third.leader_name}
-                    </span>
+                    <div className="text-base font-black text-gray-900">
+                      {selectedSubmission.winner.team_name}
+                    </div>
+
+                    <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
+                      <Building2 className="h-3.5 w-3.5 text-gray-400" />
+                      <span>{selectedSubmission.winner.leader_college}</span>
+                    </div>
+
+                    {/* Member Roster with Individual Colleges */}
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
+                        Team Members & Attendance Verification:
+                      </span>
+                      {renderMemberRoster(selectedSubmission.winner.members)}
+                    </div>
                   </div>
 
-                  <div className="text-base font-black text-gray-900">
-                    {selectedSubmission.third.team_name}
-                  </div>
+                  {/* 2. Runner Team / Participant Card */}
+                  {selectedSubmission.runner && (
+                    <div className="p-5 bg-blue-50/50 border border-blue-200 rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-slate-700 text-white">
+                          🥈 Proposed Runner-Up (2nd Place)
+                        </span>
+                        <span className="text-xs font-bold text-blue-900">
+                          Leader: {selectedSubmission.runner.leader_name}
+                        </span>
+                      </div>
 
-                  <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
-                    <Building2 className="h-3.5 w-3.5 text-gray-400" />
-                    <span>{selectedSubmission.third.leader_college}</span>
-                  </div>
+                      <div className="text-base font-black text-gray-900">
+                        {selectedSubmission.runner.team_name}
+                      </div>
 
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
-                      Team Members & Attendance Verification:
-                    </span>
-                    {renderMemberRoster(selectedSubmission.third.members)}
-                  </div>
-                </div>
+                      <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
+                        <Building2 className="h-3.5 w-3.5 text-gray-400" />
+                        <span>{selectedSubmission.runner.leader_college}</span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
+                          Team Members & Attendance Verification:
+                        </span>
+                        {renderMemberRoster(selectedSubmission.runner.members)}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Third Place Team Card (if present) */}
+                  {selectedSubmission.third && (
+                    <div className="p-5 bg-amber-50/50 border border-amber-200 rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-600 text-white">
+                          🥉 Proposed 3rd Place
+                        </span>
+                        <span className="text-xs font-bold text-amber-900">
+                          Leader: {selectedSubmission.third.leader_name}
+                        </span>
+                      </div>
+
+                      <div className="text-base font-black text-gray-900">
+                        {selectedSubmission.third.team_name}
+                      </div>
+
+                      <div className="text-xs text-gray-600 flex items-center gap-1.5 font-medium">
+                        <Building2 className="h-3.5 w-3.5 text-gray-400" />
+                        <span>{selectedSubmission.third.leader_college}</span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">
+                          Team Members & Attendance Verification:
+                        </span>
+                        {renderMemberRoster(selectedSubmission.third.members)}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 

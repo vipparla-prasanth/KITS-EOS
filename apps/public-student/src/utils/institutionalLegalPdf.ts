@@ -342,7 +342,7 @@ export async function downloadPrivacyPolicyPdf(): Promise<void> {
           },
           {
             title: 'E. Assessment Participation & Question Review Data',
-            content: 'Examination start and submission timestamps, answered question responses, auto-scored marks, speed bonus points, browser violation alerts (e.g., tab switches or proctoring strikes), and post-closing solutions review status. Answer keys and explanations remain confidential until assessment closing time.',
+            content: 'Examination start and submission timestamps, answered question responses, auto-scored marks, browser violation alerts (e.g., tab switches or proctoring strikes), and post-closing solutions review status. Answer keys and explanations remain confidential until assessment closing time.',
           },
           {
             title: 'F. Digital Certificates & Public Credential Records',

@@ -31,7 +31,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Pencil,
-  Save
+  Save,
+  ArrowRight,
+  UserCheck
 } from 'lucide-react';
 import { DEPARTMENTS } from '@kits-eos/shared';
 
@@ -108,6 +110,7 @@ export function StudentsList() {
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [yearFilter, setYearFilter] = useState('ALL');
+  const [sectionFilter, setSectionFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   // Multi-selection state (Set of user_ids)
@@ -176,6 +179,8 @@ export function StudentsList() {
     department: string;
     otherDepartment: string;
     branch: string;
+    section: string;
+    otherSection: string;
     yearOfStudy: number;
     college: string;
     phone: string;
@@ -191,6 +196,8 @@ export function StudentsList() {
     department: '',
     otherDepartment: '',
     branch: '',
+    section: '',
+    otherSection: '',
     yearOfStudy: 1,
     college: '',
     phone: '',
@@ -199,6 +206,87 @@ export function StudentsList() {
     error: null,
     success: null,
   });
+
+  // Account Replacement Requests State
+  const [isReplacementModalOpen, setIsReplacementModalOpen] = useState(false);
+  const [replacementRequests, setReplacementRequests] = useState<any[]>([]);
+  const [loadingReplacements, setLoadingReplacements] = useState(false);
+  const [replacementFilter, setReplacementFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'COMPLETED' | 'REJECTED'>('ALL');
+  const [processingReplacementId, setProcessingReplacementId] = useState<string | null>(null);
+  const [replacementAdminNotes, setReplacementAdminNotes] = useState<{ [id: string]: string }>({});
+  const [replacementModalError, setReplacementModalError] = useState<string | null>(null);
+  const [replacementModalSuccess, setReplacementModalSuccess] = useState<string | null>(null);
+
+  const loadReplacementRequests = async () => {
+    setLoadingReplacements(true);
+    setReplacementModalError(null);
+    try {
+      const { data, error } = await supabase.rpc('admin_get_account_replacement_requests', {
+        p_status: replacementFilter,
+      });
+      if (error) throw error;
+      if (data && data.success) {
+        setReplacementRequests(data.requests || []);
+      }
+    } catch (err: any) {
+      console.error('Failed to load replacement requests:', err);
+      setReplacementModalError(err.message || 'Failed to load requests.');
+    } finally {
+      setLoadingReplacements(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isReplacementModalOpen) {
+      loadReplacementRequests();
+    }
+  }, [isReplacementModalOpen, replacementFilter]);
+
+  const handleReviewReplacement = async (requestId: string, decision: 'APPROVE' | 'REJECT') => {
+    setProcessingReplacementId(requestId);
+    setReplacementModalError(null);
+    setReplacementModalSuccess(null);
+    try {
+      const notes = replacementAdminNotes[requestId] || '';
+      const { data, error } = await supabase.rpc('admin_review_account_replacement_request', {
+        p_request_id: requestId,
+        p_decision: decision,
+        p_admin_notes: notes.trim() || null,
+      });
+      if (error) throw error;
+      if (data && !data.success) throw new Error(data.message);
+
+      setReplacementModalSuccess(data?.message || `Request ${decision.toLowerCase()}d successfully.`);
+      await loadReplacementRequests();
+    } catch (err: any) {
+      setReplacementModalError(err.message || 'Failed to update request.');
+    } finally {
+      setProcessingReplacementId(null);
+    }
+  };
+
+  const handleCompleteReplacement = async (requestId: string) => {
+    setProcessingReplacementId(requestId);
+    setReplacementModalError(null);
+    setReplacementModalSuccess(null);
+    try {
+      const notes = replacementAdminNotes[requestId] || '';
+      const { data, error } = await supabase.rpc('admin_complete_account_replacement', {
+        p_request_id: requestId,
+        p_admin_notes: notes.trim() || null,
+      });
+      if (error) throw error;
+      if (data && !data.success) throw new Error(data.message);
+
+      setReplacementModalSuccess(data?.message || 'Account replacement completed successfully.');
+      await loadReplacementRequests();
+      await fetchStudents();
+    } catch (err: any) {
+      setReplacementModalError(err.message || 'Failed to complete replacement.');
+    } finally {
+      setProcessingReplacementId(null);
+    }
+  };
 
   const handleOpenSuspend = (student: StudentProfile) => {
     setSuspendModal({
@@ -279,6 +367,8 @@ export function StudentsList() {
       department: student.department || '',
       otherDepartment: student.other_department || '',
       branch: student.branch || '',
+      section: (student as any).section || '',
+      otherSection: (student as any).other_section || '',
       yearOfStudy: Number(student.year_of_study) || 1,
       college: student.college || 'KITS Akshar Institute of Technology',
       phone: student.phone || '',
@@ -334,6 +424,18 @@ export function StudentsList() {
       return;
     }
 
+    const cleanSection = editStudentModal.section ? editStudentModal.section.trim().toUpperCase() : '';
+    if (cleanSection === 'OTHER') {
+      if (!editStudentModal.otherSection.trim()) {
+        setEditStudentModal(prev => ({ ...prev, error: 'Please specify the custom section name for OTHER.' }));
+        return;
+      }
+      if (editStudentModal.otherSection.trim().length > 50) {
+        setEditStudentModal(prev => ({ ...prev, error: 'Custom section name must not exceed 50 characters.' }));
+        return;
+      }
+    }
+
     try {
       setEditStudentModal(prev => ({ ...prev, loading: true, error: null, success: null }));
 
@@ -348,6 +450,8 @@ export function StudentsList() {
         p_branch: editStudentModal.branch.trim() || null,
         p_other_department: editStudentModal.department === 'OTHER' ? editStudentModal.otherDepartment.trim() : null,
         p_email: editStudentModal.email.trim() || null,
+        p_section: cleanSection || null,
+        p_other_section: cleanSection === 'OTHER' ? editStudentModal.otherSection.trim() : null,
       });
 
       if (rpcErr) {
@@ -375,6 +479,8 @@ export function StudentsList() {
               roll_number: updatedStudent.roll_number,
               department: updatedStudent.department,
               branch: updatedStudent.branch,
+              section: updatedStudent.section,
+              other_section: updatedStudent.other_section,
               other_department: updatedStudent.other_department,
               year_of_study: updatedStudent.year_of_study,
               college: updatedStudent.college,
@@ -393,6 +499,8 @@ export function StudentsList() {
             roll_number: updatedStudent.roll_number,
             department: updatedStudent.department,
             branch: updatedStudent.branch,
+            section: updatedStudent.section,
+            other_section: updatedStudent.other_section,
             other_department: updatedStudent.other_department,
             year_of_study: updatedStudent.year_of_study,
             college: updatedStudent.college,
@@ -436,6 +544,7 @@ export function StudentsList() {
         department: row.department || '',
         other_department: row.other_department || null,
         branch: row.branch || null,
+        section: row.section || null,
         year_of_study: row.year_of_study || 0,
         phone: row.phone || '',
         admin_edit_count: row.admin_edit_count || 0,
@@ -483,6 +592,16 @@ export function StudentsList() {
       }
       if (deptFilter !== 'ALL' && s.department !== deptFilter) return false;
       if (yearFilter !== 'ALL' && String(s.year_of_study) !== yearFilter) return false;
+      if (sectionFilter !== 'ALL') {
+        const studentSec = (s as any).section ? String((s as any).section).toUpperCase() : '';
+        if (sectionFilter === 'UNASSIGNED') {
+          if (studentSec) return false;
+        } else if (sectionFilter === 'OTHER') {
+          if (studentSec !== 'OTHER') return false;
+        } else if (studentSec !== sectionFilter) {
+          return false;
+        }
+      }
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -491,12 +610,14 @@ export function StudentsList() {
         const matchesEmail = user?.email?.toLowerCase().includes(q);
         const matchesPhone = s.phone?.toLowerCase().includes(q);
         const matchesCollege = s.college?.toLowerCase().includes(q);
-        return matchesName || matchesRoll || matchesEmail || matchesPhone || matchesCollege;
+        const matchesOtherDept = s.other_department?.toLowerCase().includes(q);
+        const matchesOtherSec = (s as any).other_section?.toLowerCase().includes(q);
+        return matchesName || matchesRoll || matchesEmail || matchesPhone || matchesCollege || matchesOtherDept || matchesOtherSec;
       }
 
       return true;
     });
-  }, [students, statusFilter, deptFilter, yearFilter, searchQuery]);
+  }, [students, statusFilter, deptFilter, yearFilter, sectionFilter, searchQuery]);
 
   // Pagination State (25 students per page)
   const [currentPage, setCurrentPage] = useState(1);
@@ -504,7 +625,7 @@ export function StudentsList() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, deptFilter, yearFilter, searchQuery]);
+  }, [statusFilter, deptFilter, yearFilter, sectionFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
   const paginatedStudents = useMemo(() => {
@@ -828,12 +949,17 @@ export function StudentsList() {
         throw new Error('No student records available for export.');
       }
 
-      const headers = ['S.No', 'Full Name', 'Roll Number', 'Department', 'Year', 'Email', 'Mobile', 'College', 'Status', 'Registered At'];
+      const headers = ['S.No', 'Full Name', 'Roll Number', 'Department', 'Section', 'Year', 'Email', 'Mobile', 'College', 'Status', 'Registered At'];
       const rows = dataset.map((s, idx) => [
         idx + 1,
         s.full_name || 'N/A',
         s.roll_number || 'N/A',
         s.department === 'OTHER' ? s.other_department || 'Other' : s.department || 'N/A',
+        (s as any).section === 'OTHER'
+          ? (s as any).other_section || 'Other'
+          : (s as any).section
+            ? `Section ${(s as any).section}`
+            : 'Unassigned',
         s.year_of_study ? `Year ${s.year_of_study}` : 'N/A',
         (s as any).users?.email || 'N/A',
         s.phone || 'N/A',
@@ -921,6 +1047,16 @@ export function StudentsList() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setIsReplacementModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-700 hover:text-kits-red hover:border-red-200 transition shadow-2xs cursor-pointer"
+              title="Review student account replacement requests"
+            >
+              <Mail className="h-3.5 w-3.5 text-kits-red" />
+              <span>Account Replacements</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsExportModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-700 hover:text-kits-blue hover:border-blue-200 transition shadow-2xs cursor-pointer"
             >
@@ -931,7 +1067,7 @@ export function StudentsList() {
         </div>
 
         {/* Filter Dropdowns */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-100 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-gray-100 text-xs">
           <div>
             <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">Department</label>
             <select
@@ -963,6 +1099,25 @@ export function StudentsList() {
               <option value="2">2nd Year</option>
               <option value="3">3rd Year</option>
               <option value="4">4th Year</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block mb-1">Section</label>
+            <select
+              value={sectionFilter}
+              onChange={(e) => setSectionFilter(e.target.value)}
+              className="w-full px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl font-medium"
+            >
+              <option value="ALL">All Sections</option>
+              <option value="UNASSIGNED">Unassigned Only</option>
+              <option value="A">Section A</option>
+              <option value="B">Section B</option>
+              <option value="C">Section C</option>
+              <option value="D">Section D</option>
+              <option value="E">Section E</option>
+              <option value="F">Section F</option>
+              <option value="OTHER">Custom Section (Other)</option>
             </select>
           </div>
 
@@ -1108,6 +1263,21 @@ export function StudentsList() {
                           <>
                             <span className="font-semibold text-gray-800">{deptDisplay}{s.branch ? ` (${s.branch})` : ''}</span>{' '}
                             {s.year_of_study ? <span className="text-gray-500">• Yr {s.year_of_study}</span> : null}
+                            <div className="text-[11px] font-mono mt-0.5">
+                              {(s as any).section === 'OTHER' ? (
+                                <span className="px-1.5 py-0.5 rounded font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                                  {(s as any).other_section || 'Other'}
+                                </span>
+                              ) : (s as any).section ? (
+                                <span className="px-1.5 py-0.5 rounded font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                  Sec {(s as any).section}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded font-medium bg-gray-100 text-gray-500 border border-gray-200">
+                                  Unassigned
+                                </span>
+                              )}
+                            </div>
                           </>
                         ) : (
                           <span className="text-gray-400 italic">Not Submitted</span>
@@ -1205,20 +1375,17 @@ export function StudentsList() {
 
                           <button
                             type="button"
-                            onClick={() => (s as any).is_profile_complete !== false && handleOpenEditStudent(s)}
-                            disabled={(s as any).is_profile_complete === false}
+                            onClick={() => handleOpenEditStudent(s)}
                             className={`p-1.5 rounded-lg transition ${
-                              (s as any).is_profile_complete === false
-                                ? 'text-gray-300 cursor-not-allowed'
-                                : (s.admin_edit_count || 0) >= 3
+                              (s.admin_edit_count || 0) >= 3
                                 ? 'text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer'
                                 : 'text-gray-500 hover:text-kits-blue hover:bg-blue-50 cursor-pointer'
                             }`}
                             title={
-                              (s as any).is_profile_complete === false
-                                ? 'Student profile has not yet been submitted by the student'
-                                : (s.admin_edit_count || 0) >= 3
+                              (s.admin_edit_count || 0) >= 3
                                 ? 'Edit Student Profile (3/3 edits used - Limit reached)'
+                                : (s as any).is_profile_complete === false
+                                ? `Assign Section / Edit Profile (${Math.max(0, 3 - (s.admin_edit_count || 0))} edits remaining)`
                                 : `Edit Student Profile (${Math.max(0, 3 - (s.admin_edit_count || 0))} edits remaining)`
                             }
                           >
@@ -1533,6 +1700,15 @@ export function StudentsList() {
                         {selectedStudent.branch ? ` (${selectedStudent.branch})` : ''} • Year {selectedStudent.year_of_study}
                       </strong>
                     </div>
+                    <div>
+                      Section: <strong className="text-gray-900 font-mono">
+                        {(selectedStudent as any).section === 'OTHER'
+                          ? `${(selectedStudent as any).other_section || 'Other'} (Custom)`
+                          : (selectedStudent as any).section
+                            ? `Section ${(selectedStudent as any).section}`
+                            : 'Unassigned'}
+                      </strong>
+                    </div>
                     <div>College: <strong className="text-gray-900">{selectedStudent.college}</strong></div>
                   </>
                 )}
@@ -1555,17 +1731,12 @@ export function StudentsList() {
                   <button
                     type="button"
                     onClick={() => handleOpenEditStudent(selectedStudent)}
-                    disabled={(selectedStudent as any).is_profile_complete === false}
-                    className={`w-full py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-2xs transition ${
-                      (selectedStudent as any).is_profile_complete === false
-                        ? 'bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200'
-                        : 'bg-kits-blue text-white hover:bg-blue-800 cursor-pointer'
-                    }`}
+                    className="w-full py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-2xs transition bg-kits-blue text-white hover:bg-blue-800 cursor-pointer"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     <span>
                       {(selectedStudent as any).is_profile_complete === false
-                        ? 'Profile Pending Completion'
+                        ? 'Assign Section / Edit Profile'
                         : 'Edit Student Profile'}
                     </span>
                   </button>
@@ -2121,6 +2292,19 @@ export function StudentsList() {
                 </div>
               )}
 
+              {/* Student Section / Profile Status Notice */}
+              {(editStudentModal.student as any).is_profile_complete === false && (
+                <div className="p-3 bg-amber-50/90 border border-amber-200 rounded-2xl text-[11px] text-amber-950 font-medium space-y-1">
+                  <span className="font-bold flex items-center gap-1.5 text-amber-800">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    Pending Section Onboarding:
+                  </span>
+                  <p>
+                    This student has not yet assigned their academic section in their portal. Assigning a valid section below will complete their profile and grant full access to student portal features.
+                  </p>
+                </div>
+              )}
+
               {/* Form */}
               <form onSubmit={handleExecuteEditStudent} className="space-y-3.5 text-xs">
                 {/* Name & Roll Number */}
@@ -2245,6 +2429,63 @@ export function StudentsList() {
                   </div>
                 </div>
 
+                {/* Academic Section Correction (A through F, Other) */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-gray-700 block">
+                      Academic Section (A, B, C, D, E, F, or Other)
+                    </label>
+                    <span className="text-[10px] font-mono text-gray-500 font-bold">
+                      Current:{' '}
+                      {(editStudentModal.student as any).section === 'OTHER'
+                        ? `Other (${(editStudentModal.student as any).other_section || 'Custom'})`
+                        : (editStudentModal.student as any).section
+                        ? `Section ${(editStudentModal.student as any).section}`
+                        : 'Unassigned (Pending)'}
+                    </span>
+                  </div>
+                  <select
+                    disabled={isLimitReached || editStudentModal.loading}
+                    value={editStudentModal.section}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditStudentModal(prev => ({
+                        ...prev,
+                        section: val,
+                        otherSection: val === 'OTHER' ? prev.otherSection : '',
+                      }));
+                    }}
+                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:border-kits-blue focus:ring-1 focus:ring-kits-blue disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold"
+                  >
+                    <option value="">Unassigned (No Section)</option>
+                    <option value="A">Section A</option>
+                    <option value="B">Section B</option>
+                    <option value="C">Section C</option>
+                    <option value="D">Section D</option>
+                    <option value="E">Section E</option>
+                    <option value="F">Section F</option>
+                    <option value="OTHER">Other (Custom Section)</option>
+                  </select>
+                </div>
+
+                {editStudentModal.section === 'OTHER' && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-gray-700 block">
+                      Specify Custom Section <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={50}
+                      disabled={isLimitReached || editStudentModal.loading}
+                      value={editStudentModal.otherSection}
+                      onChange={(e) => setEditStudentModal(prev => ({ ...prev, otherSection: e.target.value }))}
+                      placeholder="e.g. AI-1, CSBS-B, or Custom Section"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:border-kits-blue focus:ring-1 focus:ring-kits-blue disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold"
+                    />
+                  </div>
+                )}
+
                 {/* Mobile Phone & Email */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -2313,6 +2554,199 @@ export function StudentsList() {
           </div>
         );
       })()}
+
+      {/* Account Replacement Requests Modal */}
+      {isReplacementModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl space-y-4 border border-gray-100 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-red-50 text-kits-red flex items-center justify-center font-black border border-red-100">
+                  <Mail className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-gray-900 tracking-tight">Student Account Replacement Requests</h3>
+                  <p className="text-xs text-gray-500 font-medium">Review and execute student email changes through safe account replacement</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReplacementModalOpen(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Filter Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+              {(['ALL', 'PENDING', 'APPROVED', 'COMPLETED', 'REJECTED'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setReplacementFilter(tab)}
+                  className={`px-3 py-1.5 rounded-xl font-bold uppercase tracking-wider text-[11px] transition cursor-pointer ${
+                    replacementFilter === tab
+                      ? 'bg-kits-red text-white shadow-2xs'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+
+            {/* Feedback Banners */}
+            {replacementModalSuccess && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>{replacementModalSuccess}</span>
+              </div>
+            )}
+
+            {replacementModalError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-bold flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                <span>{replacementModalError}</span>
+              </div>
+            )}
+
+            {/* Requests List */}
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {loadingReplacements ? (
+                <div className="py-12 text-center text-gray-400 text-xs">Loading requests...</div>
+              ) : replacementRequests.length === 0 ? (
+                <div className="py-12 text-center text-gray-400 text-xs font-medium">
+                  No account replacement requests found for filter: <strong className="text-gray-700">{replacementFilter}</strong>.
+                </div>
+              ) : (
+                replacementRequests.map((req) => (
+                  <div key={req.id} className="p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-black text-gray-900">
+                          {req.student_name || 'Student'}{' '}
+                          <span className="text-xs font-mono font-bold text-gray-500">
+                            ({req.student_roll || 'No Roll'})
+                          </span>
+                        </h4>
+                        <p className="text-[11px] text-gray-500 font-medium">
+                          {req.student_department} • {req.student_college} • Submitted {formatDateTime12h(req.created_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${
+                          req.status === 'PENDING' ? 'bg-amber-50 text-amber-800 border-amber-200' :
+                          req.status === 'APPROVED' ? 'bg-blue-50 text-blue-800 border-blue-200' :
+                          req.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                          'bg-gray-100 text-gray-700 border-gray-200'
+                        }`}>
+                          {req.status}
+                        </span>
+
+                        {req.new_identity_ready ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="Student has created and verified new account in Auth">
+                            Target Auth Verified
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-50 text-slate-500 border border-slate-200" title="Target email is not yet registered or verified in Auth">
+                            Target Auth Pending
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Email Transition Block */}
+                    <div className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-mono">
+                      <span className="text-slate-600 line-through">{req.current_email}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="font-bold text-gray-900">{req.requested_new_email}</span>
+                    </div>
+
+                    {/* Student Justification */}
+                    <div className="text-xs text-gray-700 bg-gray-50/70 p-2.5 rounded-xl border border-gray-100">
+                      <span className="text-[10px] font-extrabold uppercase text-gray-400 tracking-wider block mb-0.5">Reason</span>
+                      <p className="italic">"{req.reason}"</p>
+                    </div>
+
+                    {/* Admin Notes / Review Controls */}
+                    {req.status === 'PENDING' && (
+                      <div className="pt-2 border-t border-gray-100 space-y-2">
+                        <input
+                          type="text"
+                          placeholder="Admin review notes (optional)..."
+                          value={replacementAdminNotes[req.id] || ''}
+                          onChange={(e) => setReplacementAdminNotes(prev => ({ ...prev, [req.id]: e.target.value }))}
+                          className="w-full px-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-1 focus:ring-kits-blue"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={processingReplacementId === req.id}
+                            onClick={() => handleReviewReplacement(req.id, 'REJECT')}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-red-600 border border-red-200 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            Reject Request
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingReplacementId === req.id}
+                            onClick={() => handleReviewReplacement(req.id, 'APPROVE')}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-blue-700 border border-blue-200 hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            Approve Request
+                          </button>
+                          {req.new_identity_ready && (
+                            <button
+                              type="button"
+                              disabled={processingReplacementId === req.id}
+                              onClick={() => handleCompleteReplacement(req.id)}
+                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-kits-red text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer shadow-2xs flex items-center gap-1"
+                              title="Migrates student profile, registrations, and certificates to verified target account"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>Complete Replacement</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {req.status === 'APPROVED' && (
+                      <div className="pt-2 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <p className="text-[11px] text-blue-800">
+                          {req.new_identity_ready ? (
+                            <span className="font-semibold text-emerald-800">Target identity is verified and ready for migration.</span>
+                          ) : (
+                            <span>Waiting for student to sign up and verify with <strong className="font-mono">{req.requested_new_email}</strong>.</span>
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={processingReplacementId === req.id || !req.new_identity_ready}
+                          onClick={() => handleCompleteReplacement(req.id)}
+                          className="px-4 py-2 rounded-xl text-xs font-black bg-kits-blue text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-2xs flex items-center gap-1.5"
+                          title={req.new_identity_ready ? "Execute atomic account replacement" : "Disabled: Student has not yet signed up or verified the new email"}
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Finalize Replacement</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {(req.status === 'COMPLETED' || req.status === 'REJECTED') && req.admin_notes && (
+                      <p className="text-[11px] text-gray-500 pt-1 border-t border-gray-100">
+                        Admin Note: <span className="font-medium text-gray-700">{req.admin_notes}</span>
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

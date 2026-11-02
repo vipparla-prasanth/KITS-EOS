@@ -64,6 +64,7 @@ export const REGISTRATION_REPORT_HEADERS = [
   'Student / Team Leader',
   'Roll Number',
   'Department',
+  'Section',
   'Year',
   'College',
   'Registration Date & Time',

@@ -30,6 +30,9 @@ import {
   Check,
   X,
   BarChart3,
+  GraduationCap,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import {
   assessmentService,
@@ -44,6 +47,12 @@ import {
   type QuestionType,
   type LeaderboardEntry,
   extractErrorMessage,
+  ACADEMIC_YEARS,
+  ALL_DEPARTMENTS_OPTION,
+  ALL_SECTIONS_OPTION,
+  DEPARTMENTS,
+  getSectionsForDepartment,
+  type AcademicYear,
 } from '@kits-eos/shared';
 import { getCoordinatorSessionToken } from '../../utils/coordinatorSession';
 import { AssessmentDeleteModal } from '../../components/assessments/AssessmentDeleteModal';
@@ -108,6 +117,7 @@ export function AssessmentDetails() {
   const [editDescription, setEditDescription] = useState('');
   const [editInstructions, setEditInstructions] = useState('');
   const [editDurationMinutes, setEditDurationMinutes] = useState(60);
+  const [editTotalQuestionsCount, setEditTotalQuestionsCount] = useState(10);
   const [editPassingPercentage, setEditPassingPercentage] = useState(40);
   const [editStartTime, setEditStartTime] = useState('');
   const [editEndTime, setEditEndTime] = useState('');
@@ -116,6 +126,9 @@ export function AssessmentDetails() {
   const [editRandomizeOptions, setEditRandomizeOptions] = useState(false);
   const [editEventId, setEditEventId] = useState('');
   const [editSubEventId, setEditSubEventId] = useState('');
+  const [editEligibleYear, setEditEligibleYear] = useState<AcademicYear>('1st Year');
+  const [editEligibleDepartment, setEditEligibleDepartment] = useState<string>(ALL_DEPARTMENTS_OPTION);
+  const [editEligibleSection, setEditEligibleSection] = useState<string>(ALL_SECTIONS_OPTION);
   const [eventsList, setEventsList] = useState<Array<{ id: string; name: string }>>([]);
   const [subEventsList, setSubEventsList] = useState<Array<{ id: string; name: string; event_id: string }>>([]);
   const [editSettingsError, setEditSettingsError] = useState<string | null>(null);
@@ -450,6 +463,7 @@ export function AssessmentDetails() {
     setEditDescription(assessment.description || '');
     setEditInstructions(assessment.instructions || '');
     setEditDurationMinutes(assessment.duration_minutes || 60);
+    setEditTotalQuestionsCount(assessment.total_questions_count || Math.max(questions.length, 10));
     setEditPassingPercentage(assessment.passing_percentage || 40);
     setEditStartTime(assessment.start_time ? new Date(assessment.start_time).toISOString().slice(0, 16) : '');
     setEditEndTime(assessment.end_time ? new Date(assessment.end_time).toISOString().slice(0, 16) : '');
@@ -458,6 +472,9 @@ export function AssessmentDetails() {
     setEditRandomizeOptions(Boolean(assessment.randomize_options));
     setEditEventId(assessment.event_id || '');
     setEditSubEventId(assessment.sub_event_id || '');
+    setEditEligibleYear((assessment.eligible_year as AcademicYear) || '1st Year');
+    setEditEligibleDepartment(assessment.eligible_department || ALL_DEPARTMENTS_OPTION);
+    setEditEligibleSection(assessment.eligible_section || ALL_SECTIONS_OPTION);
     setEditSettingsError(null);
     setIsEditSettingsOpen(true);
   };
@@ -472,8 +489,18 @@ export function AssessmentDetails() {
       return;
     }
 
+    if (!editEligibleYear) {
+      setEditSettingsError('Academic year is required.');
+      return;
+    }
+
     if (editDurationMinutes < 1) {
       setEditSettingsError('Duration must be at least 1 minute.');
+      return;
+    }
+
+    if (editTotalQuestionsCount < 1) {
+      setEditSettingsError('Total questions count must be at least 1.');
       return;
     }
 
@@ -489,6 +516,22 @@ export function AssessmentDetails() {
       return;
     }
 
+    const hasCommencedAttempts = attempts.length > 0;
+    if (hasCommencedAttempts && editDurationMinutes !== assessment.duration_minutes) {
+      setEditSettingsError('Assessment duration cannot be changed after student attempts have commenced.');
+      return;
+    }
+    if (hasCommencedAttempts && editTotalQuestionsCount !== assessment.total_questions_count) {
+      setEditSettingsError('Planned question count cannot be changed after student attempts have commenced.');
+      return;
+    }
+
+
+    if (hasCommencedAttempts && (editRandomizeQuestions !== Boolean(assessment.randomize_questions) || editRandomizeOptions !== Boolean(assessment.randomize_options))) {
+      setEditSettingsError('Question and option randomization settings cannot be altered after student attempts have commenced.');
+      return;
+    }
+
     setActionLoading(true);
     try {
       const { error: err } = await assessmentService.updateAssessment(assessment.id, {
@@ -496,6 +539,7 @@ export function AssessmentDetails() {
         description: editDescription.trim(),
         instructions: editInstructions.trim(),
         duration_minutes: editDurationMinutes,
+        total_questions_count: editTotalQuestionsCount,
         passing_percentage: editPassingPercentage,
         start_time: start.toISOString(),
         end_time: end.toISOString(),
@@ -504,6 +548,9 @@ export function AssessmentDetails() {
         randomize_options: editRandomizeOptions,
         event_id: editEventId || null,
         sub_event_id: editSubEventId || null,
+        eligible_year: editEligibleYear,
+        eligible_department: editEligibleDepartment,
+        eligible_section: editEligibleSection,
       });
 
       if (err) throw err;
@@ -521,6 +568,11 @@ export function AssessmentDetails() {
     if (!assessment) return;
     if ((questions?.length ?? 0) === 0) {
       setError('Cannot publish an assessment with zero questions. Add at least one question first.');
+      return;
+    }
+
+    if (!assessment.eligible_year) {
+      setError('Academic year must be selected before publishing an assessment. Please edit settings to configure the target academic year.');
       return;
     }
 
@@ -655,8 +707,8 @@ export function AssessmentDetails() {
       }
 
       const correctCount = options.filter((o) => o.is_correct).length;
-      if (correctCount !== 1) {
-        setModalError('Please mark exactly one option as the correct answer.');
+      if (correctCount < 1) {
+        setModalError('Please mark at least one option as the correct answer.');
         return;
       }
     }
@@ -669,9 +721,10 @@ export function AssessmentDetails() {
         question_text: questionText.trim(),
         question_type: questionType,
         points: points,
+        time_limit_seconds: 60,
+        is_manual_timer: false,
         options: questionType === 'MCQ' ? options : undefined,
         correct_boolean: questionType === 'TRUE_FALSE' ? correctBoolean : undefined,
-        explanation: explanation.trim() || undefined,
       });
 
       if (err) throw err;
@@ -696,6 +749,27 @@ export function AssessmentDetails() {
       setError(err.message || 'Failed to delete question.');
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleMoveQuestion = async (index: number, direction: 'UP' | 'DOWN') => {
+    if (!assessment) return;
+    const targetIndex = direction === 'UP' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= questions.length) return;
+
+    const updated = [...questions];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(targetIndex, 0, moved);
+
+    const reordered = updated.map((q, idx) => ({ ...q, sort_order: idx + 1 }));
+    setQuestions(reordered);
+
+    try {
+      const qIds = reordered.map((q) => q.id);
+      await assessmentService.reorderAssessmentQuestions(assessment.id, qIds);
+    } catch (err: any) {
+      console.error('Failed to reorder questions:', err);
+      await loadData();
     }
   };
 
@@ -826,25 +900,26 @@ export function AssessmentDetails() {
             )}
           </button>
 
+          {/* Edit Settings Action (Settings & Eligibility) */}
+          <button
+            onClick={openEditSettingsModal}
+            disabled={actionLoading}
+            className="inline-flex items-center px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50"
+            title="Edit Assessment Settings & Audience Eligibility"
+          >
+            <Edit2 className="w-3.5 h-3.5" />
+            <span>Edit Settings</span>
+          </button>
+
           {isDraft && (
-            <>
-              <button
-                onClick={openEditSettingsModal}
-                disabled={actionLoading}
-                className="inline-flex items-center px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>Edit Settings</span>
-              </button>
-              <button
-                onClick={handlePublish}
-                disabled={actionLoading}
-                className="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Publish Assessment</span>
-              </button>
-            </>
+            <button
+              onClick={handlePublish}
+              disabled={actionLoading}
+              className="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Publish Assessment</span>
+            </button>
           )}
 
           {assessment.status === 'PUBLISHED' && (
@@ -963,8 +1038,8 @@ export function AssessmentDetails() {
         </div>
       )}
 
-      {/* Schedule Summary Banner */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm text-xs">
+      {/* Schedule & Eligibility Summary Banner */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm text-xs">
         <div>
           <span className="text-gray-400 font-medium">Duration:</span>
           <p className="font-bold text-gray-800 text-sm">{assessment.duration_minutes} Minutes</p>
@@ -982,6 +1057,17 @@ export function AssessmentDetails() {
         <div>
           <span className="text-gray-400 font-medium">Questions:</span>
           <p className="font-bold text-gray-800 text-sm">{questions?.length ?? 0} Registered</p>
+        </div>
+        <div>
+          <span className="text-gray-400 font-medium">Eligible Audience:</span>
+          <p className="font-bold text-kits-red text-sm flex items-center gap-1">
+            <GraduationCap className="w-3.5 h-3.5 flex-shrink-0" />
+            <span>
+              {assessment.eligible_year || '1st Year'}
+              {assessment.eligible_department && assessment.eligible_department !== ALL_DEPARTMENTS_OPTION ? ` • ${assessment.eligible_department}` : ''}
+              {assessment.eligible_section && assessment.eligible_section !== ALL_SECTIONS_OPTION ? ` (Sec ${assessment.eligible_section})` : ''}
+            </span>
+          </p>
         </div>
       </div>
 
@@ -1151,7 +1237,7 @@ export function AssessmentDetails() {
                   className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-sm space-y-3"
                 >
                   <div className="flex justify-between items-start gap-4">
-                    <div className="flex items-center space-x-2">
+                    <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                       <span className="w-7 h-7 rounded-lg bg-gray-100 font-bold text-xs text-gray-700 flex items-center justify-center">
                         Q{idx + 1}
                       </span>
@@ -1165,6 +1251,22 @@ export function AssessmentDetails() {
 
                     {isDraft && (
                       <div className="flex items-center space-x-1">
+                        <button
+                          disabled={idx === 0}
+                          onClick={() => handleMoveQuestion(idx, 'UP')}
+                          className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition disabled:opacity-30 disabled:cursor-not-allowed"
+                          title="Move Question Up"
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          disabled={idx === questions.length - 1}
+                          onClick={() => handleMoveQuestion(idx, 'DOWN')}
+                          className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition disabled:opacity-30 disabled:cursor-not-allowed"
+                          title="Move Question Down"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           onClick={() => openEditQuestionModal(q)}
                           className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition"
@@ -1973,9 +2075,6 @@ export function AssessmentDetails() {
                               <span className="font-bold text-emerald-700 text-[10px]">
                                 {q.points} pts {q.marks_was_defaulted && '(default applied)'}
                               </span>
-                              <span className="text-gray-400 text-[10px]">
-                                {q.time_limit_seconds}s limit
-                              </span>
                             </div>
                           </div>
                           <div className="font-semibold text-gray-900">{q.question_text}</div>
@@ -2147,6 +2246,7 @@ export function AssessmentDetails() {
       {activeTab === 'REPORT' && (
         <AssessmentReportView
           assessmentId={assessment.id}
+          coordinatorToken={getCoordinatorSessionToken() || undefined}
           onBackToAssessment={() => setActiveTab('QUESTIONS')}
         />
       )}
@@ -2155,9 +2255,18 @@ export function AssessmentDetails() {
       {isQuestionModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-bold text-gray-900">
-              {editingQuestionId ? 'Edit Question' : 'Add New Question'}
-            </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">
+                  {editingQuestionId
+                    ? `Question ${(questions.findIndex((q) => q.id === editingQuestionId) + 1) || 1}`
+                    : `Question ${questions.length + 1}`}
+                </h3>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-xl bg-gray-100 text-gray-600 self-start sm:self-auto">
+                {editingQuestionId ? 'Edit Question' : 'Add Question'}
+              </span>
+            </div>
 
             {modalError && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center space-x-2">
@@ -2181,7 +2290,7 @@ export function AssessmentDetails() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Question Type</label>
                   <select
@@ -2213,7 +2322,7 @@ export function AssessmentDetails() {
                 <div className="space-y-3 pt-2 border-t border-gray-100">
                   <div className="flex justify-between items-center">
                     <label className="text-xs font-bold text-gray-700 uppercase">
-                      Options (3–5 required, select 1 correct)
+                      Options (3–5 required, select all acceptable correct options)
                     </label>
                     {options.length < 5 && (
                       <button
@@ -2229,17 +2338,23 @@ export function AssessmentDetails() {
                   <div className="space-y-2">
                     {options.map((opt, oIdx) => (
                       <div key={oIdx} className="flex items-center space-x-2">
-                        <input
-                          type="radio"
-                          name="correct-option-choice"
-                          checked={opt.is_correct}
-                          onChange={() => {
-                            const updated = options.map((o, idx) => ({ ...o, is_correct: idx === oIdx }));
-                            setOptions(updated);
-                          }}
-                          className="h-4 w-4 text-emerald-600 focus:ring-emerald-500"
-                          title="Mark as correct answer key"
-                        />
+                        <label className="flex items-center space-x-1 cursor-pointer" title="Toggle as correct answer">
+                          <input
+                            type="checkbox"
+                            checked={opt.is_correct}
+                            onChange={() => {
+                              const updated = [...options];
+                              updated[oIdx] = { ...updated[oIdx], is_correct: !updated[oIdx].is_correct };
+                              setOptions(updated);
+                            }}
+                            className="h-4 w-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                          />
+                          {opt.is_correct && (
+                            <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.2 rounded">
+                              Correct
+                            </span>
+                          )}
+                        </label>
                         <span className="text-xs font-bold text-gray-400 w-4">{String.fromCharCode(65 + oIdx)}.</span>
                         <input
                           type="text"
@@ -2258,7 +2373,6 @@ export function AssessmentDetails() {
                             type="button"
                             onClick={() => {
                               const updated = options.filter((_, idx) => idx !== oIdx);
-                              if (opt.is_correct && updated.length > 0) updated[0].is_correct = true;
                               setOptions(updated);
                             }}
                             className="p-1 text-gray-400 hover:text-red-500"
@@ -2395,17 +2509,43 @@ export function AssessmentDetails() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Duration (Minutes) <span className="text-kits-red">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-gray-700 uppercase">
+                      Duration (Minutes) <span className="text-kits-red">*</span>
+                    </label>
+                    {attempts.length > 0 && (
+                      <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                        Locked (attempts exist)
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="number"
                     min={1}
                     required
+                    disabled={attempts.length > 0}
                     value={editDurationMinutes}
                     onChange={(e) => setEditDurationMinutes(parseInt(e.target.value) || 0)}
+                    className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed"
+                    title={attempts.length > 0 ? 'Assessment duration cannot be changed after student attempts have commenced' : undefined}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    Planned Question Count <span className="text-kits-red">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    required
+                    value={editTotalQuestionsCount}
+                    onChange={(e) => setEditTotalQuestionsCount(parseInt(e.target.value) || 1)}
                     className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
                   />
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Target number of questions planned for this examination.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
@@ -2451,6 +2591,70 @@ export function AssessmentDetails() {
                 </div>
               </div>
 
+              {/* Audience Eligibility & Cohort Targeting (Part A1) */}
+              <div className="pt-2 border-t border-gray-100 space-y-2">
+                <div className="flex items-center space-x-1.5 text-xs font-bold text-gray-700 uppercase">
+                  <GraduationCap className="w-4 h-4 text-kits-red" />
+                  <span>Audience Eligibility</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                      Academic Year <span className="text-kits-red">*</span>
+                    </label>
+                    <select
+                      value={editEligibleYear}
+                      onChange={(e) => setEditEligibleYear(e.target.value as AcademicYear)}
+                      required
+                      className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
+                    >
+                      {ACADEMIC_YEARS.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Department</label>
+                    <select
+                      value={editEligibleDepartment}
+                      onChange={(e) => {
+                        const newDept = e.target.value;
+                        setEditEligibleDepartment(newDept);
+                        const validSections = getSectionsForDepartment(newDept);
+                        if (editEligibleSection !== ALL_SECTIONS_OPTION && !validSections.includes(editEligibleSection)) {
+                          setEditEligibleSection(ALL_SECTIONS_OPTION);
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
+                    >
+                      <option value={ALL_DEPARTMENTS_OPTION}>{ALL_DEPARTMENTS_OPTION}</option>
+                      {DEPARTMENTS.map((dept) => (
+                        <option key={dept} value={dept}>
+                          {dept}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Section</label>
+                    <select
+                      value={editEligibleSection}
+                      onChange={(e) => setEditEligibleSection(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
+                    >
+                      <option value={ALL_SECTIONS_OPTION}>{ALL_SECTIONS_OPTION}</option>
+                      {getSectionsForDepartment(editEligibleDepartment).map((sec) => (
+                        <option key={sec} value={sec}>
+                          Section {sec}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
               {/* Event / Sub-Event Affiliation */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
                 <div>
@@ -2493,21 +2697,29 @@ export function AssessmentDetails() {
 
               {/* Shuffling & Global Leaderboard Toggles */}
               <div className="space-y-3 pt-2 border-t border-gray-100">
-                <label className="flex items-center space-x-2 text-xs font-medium cursor-pointer">
+                {attempts.length > 0 && (
+                  <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-800 flex items-center space-x-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Duration and question/option randomization are locked because student attempts have already commenced.</span>
+                  </div>
+                )}
+                <label className={`flex items-center space-x-2 text-xs font-medium ${attempts.length > 0 ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                   <input
                     type="checkbox"
+                    disabled={attempts.length > 0}
                     checked={editRandomizeQuestions}
                     onChange={(e) => setEditRandomizeQuestions(e.target.checked)}
-                    className="rounded text-kits-red focus:ring-kits-red/20"
+                    className="rounded text-kits-red focus:ring-kits-red/20 disabled:cursor-not-allowed"
                   />
                   <span>Randomize Question Order for candidates</span>
                 </label>
-                <label className="flex items-center space-x-2 text-xs font-medium cursor-pointer">
+                <label className={`flex items-center space-x-2 text-xs font-medium ${attempts.length > 0 ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                   <input
                     type="checkbox"
+                    disabled={attempts.length > 0}
                     checked={editRandomizeOptions}
                     onChange={(e) => setEditRandomizeOptions(e.target.checked)}
-                    className="rounded text-kits-red focus:ring-kits-red/20"
+                    className="rounded text-kits-red focus:ring-kits-red/20 disabled:cursor-not-allowed"
                   />
                   <span>Randomize Option Choices (MCQ)</span>
                 </label>

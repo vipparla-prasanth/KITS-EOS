@@ -9,18 +9,23 @@ import {
   RotateCcw,
   Trophy,
   Sparkles,
+  GraduationCap,
 } from 'lucide-react';
 import {
   assessmentService,
   getRotatingAssessmentMessage,
+  checkAssessmentEligibility,
+  ALL_DEPARTMENTS_OPTION,
+  ALL_SECTIONS_OPTION,
   type Assessment,
   type AssessmentAttempt,
 } from '@kits-eos/shared';
-
+import { useAuth } from '../../context/AuthContext';
 
 export function AssessmentPreExam() {
   const { assessmentId } = useParams<{ assessmentId: string }>();
   const navigate = useNavigate();
+  const { profile } = useAuth();
 
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [existingAttempt, setExistingAttempt] = useState<AssessmentAttempt | null>(null);
@@ -93,6 +98,13 @@ export function AssessmentPreExam() {
 
   const handleStartOrResume = async () => {
     if (!assessmentId) return;
+
+    const eligibility = checkAssessmentEligibility(profile, assessment);
+    if (!existingAttempt && !eligibility.eligible) {
+      setError(eligibility.reason || 'You are not eligible to attempt this assessment.');
+      return;
+    }
+
     setStarting(true);
     setError(null);
 
@@ -166,6 +178,7 @@ export function AssessmentPreExam() {
 
   // If already completed/submitted
   const isFinalized = existingAttempt && existingAttempt.status !== 'IN_PROGRESS';
+  const eligibility = checkAssessmentEligibility(profile, assessment);
 
   return (
     <div className="min-h-screen bg-gray-50 py-10 px-4 sm:px-6 lg:px-8">
@@ -205,7 +218,7 @@ export function AssessmentPreExam() {
           </div>
 
           {/* Quick Stats Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-4 rounded-2xl border border-gray-100 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-gray-50 p-4 rounded-2xl border border-gray-100 text-xs">
             <div>
               <span className="text-gray-400 font-medium">Allocated Duration:</span>
               <p className="font-bold text-gray-900 text-sm">{assessment.duration_minutes} Mins</p>
@@ -222,7 +235,47 @@ export function AssessmentPreExam() {
               <span className="text-gray-400 font-medium">Closing Date:</span>
               <p className="font-bold text-gray-900 text-sm">{new Date(assessment.end_time).toLocaleDateString()}</p>
             </div>
+            <div>
+              <span className="text-gray-400 font-medium">Target Audience:</span>
+              <p className="font-bold text-kits-red text-sm flex items-center gap-1">
+                <GraduationCap className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>
+                  {assessment.eligible_year || '1st Year'}
+                  {assessment.eligible_department && assessment.eligible_department !== ALL_DEPARTMENTS_OPTION ? ` • ${assessment.eligible_department}` : ''}
+                  {assessment.eligible_section && assessment.eligible_section !== ALL_SECTIONS_OPTION ? ` (${assessment.eligible_section})` : ''}
+                </span>
+              </p>
+            </div>
           </div>
+
+          {/* Ineligibility Alert (Part A2) */}
+          {!existingAttempt && !eligibility.eligible && (
+            <div className="p-5 bg-amber-50 border border-amber-200 rounded-2xl space-y-3">
+              <div className="flex items-center space-x-2 text-amber-900">
+                <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" />
+                <h4 className="text-sm font-bold">
+                  {eligibility.incompleteProfile ? 'Student Profile Incomplete' : 'Cohort Eligibility Restriction'}
+                </h4>
+              </div>
+              <p className="text-xs text-amber-800 leading-relaxed">
+                {eligibility.reason}
+              </p>
+              <div className="bg-white/80 p-3 rounded-xl border border-amber-100 text-xs space-y-1">
+                <div><strong>Required Cohort:</strong> {assessment.eligible_year || '1st Year'} • {assessment.eligible_department || 'All Departments'} • {assessment.eligible_section || 'All Sections'}</div>
+                <div><strong>Your Profile:</strong> {eligibility.studentYear || 'Year not set'} • {eligibility.studentDept || 'Dept not set'} • Section {eligibility.studentSection || 'Not set'}</div>
+              </div>
+              {eligibility.incompleteProfile && (
+                <div className="pt-1">
+                  <Link
+                    to="/profile"
+                    className="inline-flex items-center px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-xl shadow-xs transition"
+                  >
+                    Complete Profile Information
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* If already finalized */}
           {isFinalized ? (
@@ -355,13 +408,18 @@ export function AssessmentPreExam() {
               <div className="pt-2">
                 <button
                   onClick={handleStartOrResume}
-                  disabled={countdownSeconds > 0 || !hasAgreed || starting}
+                  disabled={countdownSeconds > 0 || !hasAgreed || starting || (!existingAttempt && !eligibility.eligible)}
                   className="w-full py-3.5 bg-kits-red hover:bg-kits-red/90 text-white text-sm font-bold rounded-2xl shadow-lg transition flex items-center justify-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {starting ? (
                     <>
                       <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                       <span>Initializing Session...</span>
+                    </>
+                  ) : !existingAttempt && !eligibility.eligible ? (
+                    <>
+                      <AlertCircle className="w-4 h-4" />
+                      <span>Cohort Restricted (Ineligible)</span>
                     </>
                   ) : (
                     <>

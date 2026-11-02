@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
@@ -8,26 +8,52 @@ import {
   CheckCircle2, 
   LogOut,
   Mail,
-  Loader2
+  Loader2,
+  GraduationCap
 } from 'lucide-react';
-import { DEPARTMENTS, DEFAULT_COLLEGE, CollegeSelect } from '@kits-eos/shared';
+import { DEPARTMENTS, DEFAULT_COLLEGE, CollegeSelect, VALID_SECTION_LETTERS, isValidSection } from '@kits-eos/shared';
 
 export function CompleteProfile() {
-  const { user, profile, completeProfile, signOut, isLoading, isAuthTransitioning } = useAuth();
+  const { user, profile, completeProfile, assignInitialSection, signOut, isLoading, isAuthTransitioning } = useAuth();
   const navigate = useNavigate();
 
-  // Form Fields
-  const [fullName, setFullName] = useState(user?.user_metadata?.full_name || '');
-  const [rollNumber, setRollNumber] = useState('');
-  const [college, setCollege] = useState(DEFAULT_COLLEGE);
-  const [department, setDepartment] = useState<string>(DEPARTMENTS[0]);
-  const [otherDepartment, setOtherDepartment] = useState('');
-  const [yearOfStudy, setYearOfStudy] = useState<number>(3);
-  const [phone, setPhone] = useState('');
-  const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
+  const isExistingAccountMissingSection = Boolean(
+    profile && (!profile.section || !isValidSection(profile.section, profile.other_section))
+  );
+
+  // Form Fields - strictly structured:
+  // 1. Academic Year (1st..4th)
+  // 2. Department
+  // 3. Section (A..F, Other)
+  const [yearOfStudy, setYearOfStudy] = useState<number>(profile?.year_of_study || 3);
+  const [department, setDepartment] = useState<string>(profile?.department || DEPARTMENTS[0]);
+  const [otherDepartment, setOtherDepartment] = useState(profile?.other_department || '');
+  const [section, setSection] = useState<string>(profile?.section || '');
+  const [otherSection, setOtherSection] = useState(profile?.other_section || '');
+  const [college, setCollege] = useState(profile?.college || DEFAULT_COLLEGE);
+  const [fullName, setFullName] = useState(profile?.full_name || user?.user_metadata?.full_name || '');
+  const [rollNumber, setRollNumber] = useState(profile?.roll_number || '');
+  const [phone, setPhone] = useState(profile?.phone || '');
+  const [privacyAcknowledged, setPrivacyAcknowledged] = useState(Boolean(profile));
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Synchronize state if profile loads asynchronously
+  useEffect(() => {
+    if (profile) {
+      if (profile.year_of_study) setYearOfStudy(profile.year_of_study);
+      if (profile.department) setDepartment(profile.department);
+      if (profile.other_department) setOtherDepartment(profile.other_department);
+      if (profile.section) setSection(profile.section);
+      if (profile.other_section) setOtherSection(profile.other_section);
+      if (profile.college) setCollege(profile.college);
+      if (profile.full_name) setFullName(profile.full_name);
+      if (profile.roll_number) setRollNumber(profile.roll_number);
+      if (profile.phone) setPhone(profile.phone);
+      setPrivacyAcknowledged(true);
+    }
+  }, [profile]);
 
   if (isLoading || isAuthTransitioning) {
     return (
@@ -42,15 +68,127 @@ export function CompleteProfile() {
     return <Navigate to="/login" replace />;
   }
 
-  // If profile is already complete, redirect to dashboard
-  if (profile) {
+  // If profile is fully complete including valid section (standard or custom), redirect to dashboard
+  const isProfileFullyComplete = Boolean(
+    profile &&
+    profile.full_name &&
+    profile.roll_number &&
+    profile.department &&
+    profile.year_of_study &&
+    isValidSection(profile.section, profile.other_section)
+  );
+
+  if (isProfileFullyComplete) {
     return <Navigate to="/dashboard" replace />;
   }
+
+  const handleDepartmentChange = (newDept: string) => {
+    setDepartment(newDept);
+    if (newDept !== 'OTHER') {
+      setOtherDepartment('');
+    }
+  };
+
+  const handleSectionChange = (newSec: string) => {
+    setSection(newSec);
+    if (newSec !== 'OTHER') {
+      setOtherSection('');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
+    const cleanSection = section.trim().toUpperCase();
+    if (!cleanSection) {
+      setErrorMessage('Please select an academic section (A, B, C, D, E, F, or Other).');
+      return;
+    }
+
+    if (cleanSection === 'OTHER') {
+      const cleanOtherSec = otherSection.trim();
+      if (!cleanOtherSec) {
+        setErrorMessage('Please specify your custom section name.');
+        return;
+      }
+      if (cleanOtherSec.length > 50) {
+        setErrorMessage('Custom section name must not exceed 50 characters.');
+        return;
+      }
+    } else if (!VALID_SECTION_LETTERS.includes(cleanSection as any)) {
+      setErrorMessage('Please select a valid academic section (A, B, C, D, E, F, or Other).');
+      return;
+    }
+
+    if (!department.trim()) {
+      setErrorMessage('Please select your department.');
+      return;
+    }
+
+    if (department === 'OTHER') {
+      const cleanOtherDept = otherDepartment.trim();
+      if (!cleanOtherDept) {
+        setErrorMessage('Please specify your department name.');
+        return;
+      }
+      if (cleanOtherDept.length > 255) {
+        setErrorMessage('Department name must not exceed 255 characters.');
+        return;
+      }
+    }
+
+    const finalOtherSection = cleanSection === 'OTHER' ? otherSection.trim() : null;
+    const finalOtherDepartment = department === 'OTHER' ? otherDepartment.trim() : null;
+
+    // If existing account only missing section, assign section directly
+    if (isExistingAccountMissingSection) {
+      try {
+        setIsSubmitting(true);
+        const result = await assignInitialSection(cleanSection, finalOtherSection);
+        if (!result.success) {
+          const rawErr = result.error?.message || result.message || '';
+          if (
+            rawErr.includes('schema cache') ||
+            rawErr.includes('Could not find the function') ||
+            rawErr.includes('candidate function') ||
+            rawErr.includes('PGRST202') ||
+            rawErr.includes('PGRST204')
+          ) {
+            console.error('[CompleteProfile] Academic section onboarding RPC is awaiting database migration deployment:', rawErr);
+            setErrorMessage(
+              'Academic section onboarding is temporarily awaiting database migration deployment. Please contact your administrator to apply pending database migrations.'
+            );
+          } else {
+            setErrorMessage(rawErr || 'Failed to save academic section.');
+          }
+          return;
+        }
+        navigate('/dashboard', { replace: true });
+        return;
+      } catch (err: any) {
+        console.error('Assign section error:', err);
+        const rawErr = err?.message || '';
+        if (
+          rawErr.includes('schema cache') ||
+          rawErr.includes('Could not find the function') ||
+          rawErr.includes('candidate function') ||
+          rawErr.includes('PGRST202') ||
+          rawErr.includes('PGRST204')
+        ) {
+          setErrorMessage(
+            'Academic section onboarding is temporarily awaiting database migration deployment. Please contact your administrator to apply pending database migrations.'
+          );
+        } else {
+          setErrorMessage(rawErr || 'An unexpected error occurred while saving your section.');
+        }
+        return;
+      } finally {
+        setIsSubmitting(false);
+      }
+    }
+
+    // New profile completion
     if (!fullName.trim() || !rollNumber.trim() || !phone.trim()) {
       setErrorMessage('Please fill in all required student profile details.');
       return;
@@ -58,11 +196,6 @@ export function CompleteProfile() {
 
     if (!college.trim()) {
       setErrorMessage('Please select or enter your college / institution name.');
-      return;
-    }
-
-    if (department === 'OTHER' && !otherDepartment.trim()) {
-      setErrorMessage('Please specify your other department name.');
       return;
     }
 
@@ -83,7 +216,9 @@ export function CompleteProfile() {
         roll_number: rollNumber.trim().toUpperCase(),
         college: college.trim(),
         department: department.trim(),
-        other_department: department === 'OTHER' ? otherDepartment.trim() : null,
+        section: cleanSection,
+        other_section: finalOtherSection,
+        other_department: finalOtherDepartment,
         year_of_study: Number(yearOfStudy),
         phone: phone.trim(),
         privacy_acknowledged: true,
@@ -91,12 +226,22 @@ export function CompleteProfile() {
       });
 
       if (!result.success) {
-        if (result.code === 'DUPLICATE_ROLL_NUMBER') {
+        const rawErr = result.error?.message || result.message || '';
+        if (
+          rawErr.includes('schema cache') ||
+          rawErr.includes('Could not find the function') ||
+          rawErr.includes('PGRST202')
+        ) {
+          console.error('[CompleteProfile] Student profile completion RPC is awaiting database migration deployment:', rawErr);
+          setErrorMessage(
+            'Student profile onboarding is temporarily awaiting database migration deployment. Please contact your administrator to apply pending database migrations.'
+          );
+        } else if (result.code === 'DUPLICATE_ROLL_NUMBER') {
           setErrorMessage(
             result.message || `An account with Roll Number "${rollNumber.trim().toUpperCase()}" already exists. Please verify your roll number.`
           );
         } else {
-          setErrorMessage(result.error?.message || result.message || 'Failed to complete profile.');
+          setErrorMessage(rawErr || 'Failed to complete profile.');
         }
         return;
       }
@@ -105,7 +250,18 @@ export function CompleteProfile() {
       navigate('/dashboard', { replace: true });
     } catch (err: any) {
       console.error('Complete profile error:', err);
-      setErrorMessage(err.message || 'An unexpected error occurred while saving your profile.');
+      const rawErr = err?.message || '';
+      if (
+        rawErr.includes('schema cache') ||
+        rawErr.includes('Could not find the function') ||
+        rawErr.includes('PGRST202')
+      ) {
+        setErrorMessage(
+          'Student profile onboarding is temporarily awaiting database migration deployment. Please contact your administrator to apply pending database migrations.'
+        );
+      } else {
+        setErrorMessage(rawErr || 'An unexpected error occurred while saving your profile.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -167,66 +323,53 @@ export function CompleteProfile() {
             </div>
           )}
 
+          {isExistingAccountMissingSection && (
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 flex items-start gap-3 shadow-2xs">
+              <GraduationCap className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
+              <div>
+                <span className="font-bold block mb-0.5">Mandatory Section Selection Required</span>
+                <span>
+                  Welcome back! Your academic profile requires an official Section assignment (A, B, C, D, E, or F) to access the student portal, participate in assessments, and view registrations.
+                </span>
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4 text-xs font-semibold text-gray-700">
+            {/* 1. Academic Year (1st, 2nd, 3rd, or 4th Year) */}
             <div>
               <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                Full Legal Name <span className="text-red-500">*</span>
-              </label>
-              <p className="text-[10px] text-gray-400 mb-1 font-normal leading-tight">
-                Enter your full name exactly as you want it to appear on your event certificates.
-              </p>
-              <input
-                type="text"
-                required
-                placeholder="e.g. John Doe"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                  Roll Number <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 24JK1A1201"
-                  value={rollNumber}
-                  onChange={(e) => setRollNumber(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
-                />
-              </div>
-
-              <div>
-                <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                  Year of Study <span className="text-red-500">*</span>
-                </label>
-                <select
-                  required
-                  value={yearOfStudy}
-                  onChange={(e) => setYearOfStudy(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue cursor-pointer"
-                >
-                  <option value={1}>1st Year</option>
-                  <option value={2}>2nd Year</option>
-                  <option value={3}>3rd Year</option>
-                  <option value={4}>4th Year</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                Department / Branch <span className="text-red-500">*</span>
+                1. Academic Year of Study <span className="text-red-500">*</span>
               </label>
               <select
                 required
+                disabled={isExistingAccountMissingSection}
+                value={yearOfStudy}
+                onChange={(e) => setYearOfStudy(Number(e.target.value))}
+                className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                  isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : 'cursor-pointer'
+                }`}
+              >
+                <option value={1}>1st Year</option>
+                <option value={2}>2nd Year</option>
+                <option value={3}>3rd Year</option>
+                <option value={4}>4th Year</option>
+              </select>
+            </div>
+
+            {/* 2. Department */}
+            <div>
+              <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
+                2. Department / Program <span className="text-red-500">*</span>
+              </label>
+              <select
+                required
+                disabled={isExistingAccountMissingSection}
                 value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue cursor-pointer"
+                onChange={(e) => handleDepartmentChange(e.target.value)}
+                className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                  isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : 'cursor-pointer'
+                }`}
               >
                 {DEPARTMENTS.map((dept) => (
                   <option key={dept} value={dept}>
@@ -244,6 +387,8 @@ export function CompleteProfile() {
                 <input
                   type="text"
                   required
+                  maxLength={255}
+                  disabled={isExistingAccountMissingSection}
                   placeholder="Enter your department name"
                   value={otherDepartment}
                   onChange={(e) => setOtherDepartment(e.target.value)}
@@ -252,30 +397,123 @@ export function CompleteProfile() {
               </div>
             )}
 
+            {/* 3. Section (A, B, C, D, E, F, or Other) */}
+            <div className="p-3.5 bg-blue-50/50 rounded-2xl border border-blue-200">
+              <label className="block uppercase text-[10px] font-black tracking-wider text-blue-900 mb-1">
+                3. Section Assignment <span className="text-red-500">*</span>
+              </label>
+              <p className="text-[10px] text-blue-700/80 mb-2 font-normal leading-tight">
+                Select your designated section (A through F) or choose Other to enter a custom section.
+              </p>
+              <select
+                required
+                value={section}
+                onChange={(e) => handleSectionChange(e.target.value)}
+                className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:ring-2 focus:ring-kits-blue focus:border-kits-blue cursor-pointer"
+              >
+                <option value="">-- Select Section (A, B, C, D, E, F, or Other) --</option>
+                {VALID_SECTION_LETTERS.map((s) => (
+                  <option key={s} value={s}>
+                    Section {s}
+                  </option>
+                ))}
+                <option value="OTHER">Other (Custom Section)</option>
+              </select>
+
+              {section === 'OTHER' && (
+                <div className="mt-3">
+                  <label className="block uppercase text-[10px] font-black tracking-wider text-blue-900 mb-1">
+                    Specify Custom Section <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={50}
+                    placeholder="e.g. AI-1, CSBS-B, or Custom Section"
+                    value={otherSection}
+                    onChange={(e) => setOtherSection(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl text-xs font-semibold text-gray-900 bg-white focus:ring-2 focus:ring-kits-blue focus:border-kits-blue"
+                  />
+                  <p className="text-[10px] text-blue-700/80 mt-1">
+                    Maximum 50 characters. This section name will be saved and displayed across internal systems.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Student Legal Identity & Contact Details */}
             <div>
               <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                College / Institution <span className="text-red-500">*</span>
+                Full Legal Name <span className="text-red-500">*</span>
               </label>
-              <CollegeSelect
-                value={college}
-                onChange={setCollege}
-                className="w-full text-xs"
+              <input
+                type="text"
+                required
+                disabled={isExistingAccountMissingSection}
+                placeholder="e.g. John Doe"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                  isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''
+                }`}
               />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
+                  Roll Number <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={isExistingAccountMissingSection}
+                  placeholder="e.g. 24JK1A1201"
+                  value={rollNumber}
+                  onChange={(e) => setRollNumber(e.target.value)}
+                  className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                    isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
+                  Mobile Phone <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="tel"
+                  required
+                  disabled={isExistingAccountMissingSection}
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+                  className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                    isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''
+                  }`}
+                />
+              </div>
             </div>
 
             <div>
               <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-500 mb-1">
-                Mobile Phone <span className="text-red-500">*</span>
+                College / Institution <span className="text-red-500">*</span>
               </label>
-              <input
-                type="tel"
-                required
-                maxLength={10}
-                placeholder="10-digit mobile number"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
-              />
+              {isExistingAccountMissingSection ? (
+                <input
+                  type="text"
+                  disabled
+                  value={college}
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 bg-gray-100 cursor-not-allowed opacity-80"
+                />
+              ) : (
+                <CollegeSelect
+                  value={college}
+                  onChange={setCollege}
+                  className="w-full text-xs"
+                />
+              )}
             </div>
 
             {/* Privacy Notice Box */}
@@ -314,7 +552,11 @@ export function CompleteProfile() {
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Complete Profile & Enter Student Portal</span>
+                  <span>
+                    {isExistingAccountMissingSection
+                      ? 'Save Section & Enter Student Portal'
+                      : 'Complete Profile & Enter Student Portal'}
+                  </span>
                 </>
               )}
             </button>

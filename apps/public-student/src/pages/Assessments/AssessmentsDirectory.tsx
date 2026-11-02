@@ -15,23 +15,41 @@ import {
 import {
   assessmentService,
   type Assessment,
+  type AssessmentAttempt,
+  checkAssessmentEligibility,
+  ALL_DEPARTMENTS_OPTION,
+  ALL_SECTIONS_OPTION,
+  formatElapsedTime,
 } from '@kits-eos/shared';
+import { useAuth } from '../../context/AuthContext';
 
 export function AssessmentsDirectory() {
   const navigate = useNavigate();
+  const { profile } = useAuth();
   const [assessments, setAssessments] = useState<Assessment[]>([]);
+  const [attemptsMap, setAttemptsMap] = useState<Record<string, AssessmentAttempt>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'ACTIVE' | 'UPCOMING' | 'PAST'>('ACTIVE');
+  const [activeTab, setActiveTab] = useState<'AVAILABLE' | 'UPCOMING' | 'COMPLETED'>('AVAILABLE');
   const [searchQuery, setSearchQuery] = useState('');
 
   const loadAssessments = async () => {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await assessmentService.getAvailableAssessments();
-      if (err) throw err;
-      setAssessments(data || []);
+      const [asmRes, attRes] = await Promise.all([
+        assessmentService.getAvailableAssessments(),
+        assessmentService.getMyAttempts(),
+      ]);
+      if (asmRes.error) throw asmRes.error;
+      setAssessments(asmRes.data || []);
+      if (attRes.data) {
+        const map: Record<string, AssessmentAttempt> = {};
+        attRes.data.forEach((att) => {
+          map[att.assessment_id] = att;
+        });
+        setAttemptsMap(map);
+      }
     } catch (err: any) {
       console.error('Failed to load assessments:', err);
       setError(err.message || 'Unable to load examination schedule.');
@@ -50,14 +68,22 @@ export function AssessmentsDirectory() {
     if (asm.status === 'ARCHIVED' || (asm as any).is_deleted) return false;
     const start = new Date(asm.start_time);
     const end = new Date(asm.end_time);
+    const studentAttempt = attemptsMap[asm.id];
+    const isSubmittedOrFinal =
+      studentAttempt?.status === 'SUBMITTED' ||
+      studentAttempt?.status === 'EXPIRED' ||
+      studentAttempt?.status === 'TERMINATED';
+    const isPastDeadline = asm.status === 'CLOSED' || now >= end;
 
     let matchesTab = false;
-    if (activeTab === 'ACTIVE') {
-      matchesTab = asm.status === 'PUBLISHED' && now >= start && now < end;
+    if (activeTab === 'AVAILABLE') {
+      // Eligible and open right now, not yet submitted
+      matchesTab = asm.status === 'PUBLISHED' && now >= start && now < end && !isSubmittedOrFinal;
     } else if (activeTab === 'UPCOMING') {
       matchesTab = asm.status === 'PUBLISHED' && now < start;
-    } else if (activeTab === 'PAST') {
-      matchesTab = asm.status === 'CLOSED' || (asm.status === 'PUBLISHED' && now >= end);
+    } else if (activeTab === 'COMPLETED') {
+      // Completed includes submitted attempts immediately, plus any past attempts
+      matchesTab = isSubmittedOrFinal || (isPastDeadline && Boolean(studentAttempt));
     }
 
     const matchesSearch =
@@ -106,14 +132,14 @@ export function AssessmentsDirectory() {
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div className="flex space-x-1 p-1 bg-gray-100 rounded-xl">
               <button
-                onClick={() => setActiveTab('ACTIVE')}
+                onClick={() => setActiveTab('AVAILABLE')}
                 className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition ${
-                  activeTab === 'ACTIVE'
+                  activeTab === 'AVAILABLE'
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-500 hover:text-gray-800'
                 }`}
               >
-                Active Now
+                Available
               </button>
               <button
                 onClick={() => setActiveTab('UPCOMING')}
@@ -126,9 +152,9 @@ export function AssessmentsDirectory() {
                 Upcoming
               </button>
               <button
-                onClick={() => setActiveTab('PAST')}
+                onClick={() => setActiveTab('COMPLETED')}
                 className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition ${
-                  activeTab === 'PAST'
+                  activeTab === 'COMPLETED'
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-500 hover:text-gray-800'
                 }`}
@@ -185,55 +211,188 @@ export function AssessmentsDirectory() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {categorizedAssessments.map((asm) => (
-                <div
-                  key={asm.id}
-                  onClick={() => navigate(`/assessments/${asm.id}`)}
-                  className="bg-white rounded-2xl border border-gray-200/90 p-5 shadow-sm hover:shadow-md transition hover:border-kits-red/40 cursor-pointer flex flex-col justify-between space-y-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-start gap-2">
-                      <h3 className="text-base font-bold text-gray-900 group-hover:text-kits-red transition line-clamp-1">
-                        {asm.title}
-                      </h3>
-                      {asm.include_in_global_leaderboard && (
-                        <span className="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 flex items-center">
-                          <Trophy className="w-3 h-3 mr-1" /> Leaderboard
+              {categorizedAssessments.map((asm) => {
+                const studentAttempt = attemptsMap[asm.id];
+                const isCompleted =
+                  studentAttempt?.status === 'SUBMITTED' ||
+                  studentAttempt?.status === 'EXPIRED' ||
+                  studentAttempt?.status === 'TERMINATED';
+                const isInProgress = studentAttempt?.status === 'IN_PROGRESS';
+
+                const handleCardClick = () => {
+                  if (isCompleted || activeTab === 'COMPLETED') {
+                    navigate(`/assessments/${asm.id}/result`);
+                  } else if (isInProgress) {
+                    navigate(`/assessments/${asm.id}/attempt`);
+                  } else {
+                    navigate(`/assessments/${asm.id}`);
+                  }
+                };
+
+                // Completed Tab Card View
+                if (activeTab === 'COMPLETED' && studentAttempt) {
+                  const totalPoints = Number((asm as any).total_points) || 1;
+                  const score = Number(studentAttempt.score) || 0;
+                  const pct = Math.min(100, (score / totalPoints) * 100).toFixed(1);
+                  const correctCount = (studentAttempt as any).correct_answers_count || 0;
+                  const answeredCount = (studentAttempt as any).answered_count ?? correctCount;
+                  const wrongCount = Math.max(0, answeredCount - correctCount);
+                  const skippedCount = Math.max(0, (asm.total_questions_count || 0) - answeredCount);
+
+                  return (
+                    <div
+                      key={asm.id}
+                      onClick={handleCardClick}
+                      className="bg-white rounded-2xl border border-gray-200/90 p-5 shadow-sm hover:shadow-md transition hover:border-kits-red/40 cursor-pointer flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-start gap-2">
+                          <h3 className="text-base font-bold text-gray-900 group-hover:text-kits-red transition line-clamp-1">
+                            {asm.title}
+                          </h3>
+                          <span
+                            className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
+                              studentAttempt.status === 'SUBMITTED'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : studentAttempt.status === 'TERMINATED'
+                                ? 'bg-red-100 text-red-800 border border-red-200'
+                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {studentAttempt.status}
+                          </span>
+                        </div>
+
+                        {studentAttempt.submitted_at && (
+                          <p className="text-[11px] text-gray-400 font-mono">
+                            Submitted on {new Date(studentAttempt.submitted_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                          </p>
+                        )}
+
+                        {/* Completed Stats Summary */}
+                        <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                          <div className="p-2 bg-gray-50 rounded-xl border border-gray-100">
+                            <span className="text-[10px] text-gray-400 uppercase font-bold block">Final Score</span>
+                            <span className="text-sm font-black text-gray-900 font-mono">{score} pts</span>
+                            <span className="text-[9px] text-gray-400 block">{pct}%</span>
+                          </div>
+                          <div className="p-2 bg-gray-50 rounded-xl border border-gray-100">
+                            <span className="text-[10px] text-gray-400 uppercase font-bold block">Accuracy</span>
+                            <span className="text-xs font-bold text-emerald-700 block mt-0.5">{correctCount} C</span>
+                            <span className="text-[9px] text-gray-400">{wrongCount} W / {skippedCount} S</span>
+                          </div>
+                          <div className="p-2 bg-gray-50 rounded-xl border border-gray-100">
+                            <span className="text-[10px] text-gray-400 uppercase font-bold block">Time Taken</span>
+                            <span className="text-xs font-bold text-gray-800 block mt-0.5 font-mono">
+                              {formatElapsedTime(studentAttempt.total_response_time_seconds)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-gray-100 flex justify-between items-center">
+                        <span className="text-xs text-gray-500 font-medium">
+                          {asm.total_questions_count} Questions
                         </span>
-                      )}
+                        <span className="inline-flex items-center text-xs font-bold text-kits-red hover:underline">
+                          View Results <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                        </span>
+                      </div>
                     </div>
-                    <p className="text-xs text-gray-500 line-clamp-2">
-                      {asm.description || 'Institutional examination evaluation.'}
-                    </p>
-                  </div>
+                  );
+                }
 
-                  <div className="space-y-3 pt-3 border-t border-gray-100">
-                    <div className="grid grid-cols-2 gap-2 text-xs text-gray-500">
-                      <span className="flex items-center">
-                        <Clock className="w-3.5 h-3.5 mr-1.5 text-gray-400" />
-                        {asm.duration_minutes} Mins Duration
-                      </span>
-                      <span className="flex items-center">
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-500" />
-                        Pass: {asm.passing_percentage}%
-                      </span>
-                      <span className="flex items-center col-span-2 text-[11px] text-gray-400">
-                        <Calendar className="w-3.5 h-3.5 mr-1.5" />
-                        Closes: {new Date(asm.end_time).toLocaleString()}
-                      </span>
+                // Available / Upcoming Standard Card
+                return (
+                  <div
+                    key={asm.id}
+                    onClick={handleCardClick}
+                    className="bg-white rounded-2xl border border-gray-200/90 p-5 shadow-sm hover:shadow-md transition hover:border-kits-red/40 cursor-pointer flex flex-col justify-between space-y-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex justify-between items-start gap-2">
+                        <h3 className="text-base font-bold text-gray-900 group-hover:text-kits-red transition line-clamp-1">
+                          {asm.title}
+                        </h3>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          {isCompleted && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center shadow-2xs">
+                              <CheckCircle2 className="w-3 h-3 mr-1 text-emerald-600" /> Completed
+                            </span>
+                          )}
+                          {isInProgress && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 flex items-center animate-pulse">
+                              <Clock className="w-3 h-3 mr-1 text-amber-600" /> In Progress
+                            </span>
+                          )}
+                          {asm.include_in_global_leaderboard && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 flex items-center">
+                              <Trophy className="w-3 h-3 mr-1" /> Leaderboard
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-gray-500 line-clamp-2">
+                        {asm.description || 'Institutional examination evaluation.'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
+                          <GraduationCap className="w-3 h-3 mr-1 text-kits-red" />
+                          Target: {asm.eligible_year || 'All Years'}
+                          {asm.eligible_department && asm.eligible_department !== ALL_DEPARTMENTS_OPTION ? ` • ${asm.eligible_department}` : ''}
+                          {asm.eligible_section && asm.eligible_section !== ALL_SECTIONS_OPTION ? ` (${asm.eligible_section})` : ''}
+                        </span>
+                        {(() => {
+                          const check = checkAssessmentEligibility(profile, asm);
+                          if (!check.eligible && !check.incompleteProfile) {
+                            return (
+                              <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                                Restricted Cohort
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
                     </div>
 
-                    <div className="flex justify-between items-center pt-1">
-                      <span className="text-xs font-bold text-gray-700">
-                        {asm.total_questions_count} Questions
-                      </span>
-                      <span className="inline-flex items-center text-xs font-bold text-kits-red hover:underline">
-                        Enter Exam Room <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                      </span>
+                    <div className="space-y-3 pt-3 border-t border-gray-100">
+                      <div className="grid grid-cols-2 gap-2 text-xs text-gray-500">
+                        <span className="flex items-center">
+                          <Clock className="w-3.5 h-3.5 mr-1.5 text-gray-400" />
+                          {asm.duration_minutes} Mins Duration
+                        </span>
+                        <span className="flex items-center">
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 text-emerald-500" />
+                          Pass: {asm.passing_percentage}%
+                        </span>
+                        <span className="flex items-center col-span-2 text-[11px] text-gray-400">
+                          <Calendar className="w-3.5 h-3.5 mr-1.5" />
+                          {activeTab === 'UPCOMING'
+                            ? `Starts: ${new Date(asm.start_time).toLocaleString()}`
+                            : `Closes: ${new Date(asm.end_time).toLocaleString()}`}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center pt-1">
+                        <span className="text-xs font-bold text-gray-700">
+                          {asm.total_questions_count} Questions
+                        </span>
+                        <span className="inline-flex items-center text-xs font-bold text-kits-red hover:underline">
+                          {isCompleted
+                            ? 'View Results & Review'
+                            : isInProgress
+                            ? 'Resume Exam Session'
+                            : activeTab === 'UPCOMING'
+                            ? 'Scheduled'
+                            : 'Enter Exam Room'}{' '}
+                          <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

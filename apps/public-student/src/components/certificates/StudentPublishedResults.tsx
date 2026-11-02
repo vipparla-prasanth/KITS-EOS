@@ -11,6 +11,19 @@ import {
 } from 'lucide-react';
 import { formatDateOnly } from '@kits-eos/shared/src/utils/date';
 
+export interface PublishedRankRecipient {
+  team_id: string;
+  team_name: string;
+  is_team: boolean;
+  leader_name?: string;
+}
+
+export interface PublishedRankGroup {
+  rank: number;
+  rank_label: string;
+  recipients: PublishedRankRecipient[];
+}
+
 export interface PublishedResultItem {
   sub_event_id: string;
   sub_event_name: string;
@@ -22,6 +35,9 @@ export interface PublishedResultItem {
   has_third_place: boolean;
   third_name: string | null;
   my_position: 'WINNER' | 'RUNNER' | 'THIRD_PLACE' | 'NONE';
+  my_rank?: number | null;
+  my_rank_label?: string | null;
+  ranks?: PublishedRankGroup[];
   achievement_certificate_code: string | null;
   achievement_certificate_id: string | null;
   achievement_certificate_status: string | null;
@@ -149,95 +165,181 @@ export function StudentPublishedResults({
                 )}
               </div>
 
-              {/* Podium Listing: Minimal, only Winner, Runner, and Third Place if exists */}
+              {/* Podium Listing: Multi-Winner Ranks or Legacy 3-Podium Fallback */}
               <div className="p-4 sm:p-5 space-y-2.5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 block">
-                  Official Podium
+                  Official Standings
                 </span>
 
-                {/* 1st Place: Winner */}
-                <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
-                  isWinner ? 'bg-amber-100/70 border border-amber-300 font-bold' : 'bg-slate-50 border border-gray-100'
-                }`}>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="p-1 rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
-                      <Trophy className="h-4 w-4" aria-label="First Place" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
-                        Winner
-                      </span>
-                      <span className="text-xs font-black text-gray-900 truncate block">
-                        {res.winner_name}
-                      </span>
-                    </div>
-                  </div>
-                  {isWinner && (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
-                      You
-                    </span>
-                  )}
-                </div>
+                {res.ranks && res.ranks.length > 0 ? (
+                  res.ranks.map((rg) => {
+                    const isMyRank = res.my_rank === rg.rank;
+                    const isFirst = rg.rank === 1;
+                    const isSecond = rg.rank === 2;
+                    const isThirdRank = rg.rank === 3;
 
-                {/* 2nd Place: Runner-Up */}
-                <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
-                  isRunner ? 'bg-blue-50 border border-blue-300 font-bold' : 'bg-slate-50 border border-gray-100'
-                }`}>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="p-1 rounded-lg bg-slate-500/10 text-slate-600 shrink-0">
-                      <Medal className="h-4 w-4" aria-label="Second Place" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 block">
-                        Runner-Up
-                      </span>
-                      <span className="text-xs font-black text-gray-900 truncate block">
-                        {res.runner_name}
-                      </span>
-                    </div>
-                  </div>
-                  {isRunner && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#003366] text-white text-[9px] font-black uppercase tracking-wider shrink-0">
-                      You
-                    </span>
-                  )}
-                </div>
+                    return (
+                      <div
+                        key={rg.rank}
+                        className={`p-3 rounded-2xl border transition space-y-1.5 ${
+                          isMyRank
+                            ? isFirst
+                              ? 'bg-amber-100/70 border-amber-300 font-bold'
+                              : isSecond
+                              ? 'bg-blue-50 border-blue-300 font-bold'
+                              : 'bg-purple-50 border-purple-300 font-bold'
+                            : 'bg-slate-50/70 border-gray-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-gray-200/50 pb-1.5">
+                          <div className="flex items-center gap-2">
+                            <div className={`p-1 rounded-lg shrink-0 ${
+                              isFirst
+                                ? 'bg-amber-500/10 text-amber-600'
+                                : isSecond
+                                ? 'bg-slate-500/10 text-slate-600'
+                                : isThirdRank
+                                ? 'bg-amber-600/10 text-amber-700'
+                                : 'bg-purple-600/10 text-purple-700'
+                            }`}>
+                              {isFirst ? (
+                                <Trophy className="h-4 w-4" />
+                              ) : isSecond ? (
+                                <Medal className="h-4 w-4" />
+                              ) : (
+                                <Award className="h-4 w-4" />
+                              )}
+                            </div>
+                            <span className={`text-[10px] font-black uppercase tracking-wider ${
+                              isFirst
+                                ? 'text-amber-800'
+                                : isSecond
+                                ? 'text-slate-700'
+                                : isThirdRank
+                                ? 'text-amber-700'
+                                : 'text-purple-700'
+                            }`}>
+                              {rg.rank_label}
+                            </span>
+                          </div>
 
-                {/* 3rd Place: Rendered ONLY if valid and published */}
-                {res.has_third_place && res.third_name && (
-                  <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
-                    isThird ? 'bg-amber-50 border border-amber-300 font-bold' : 'bg-slate-50 border border-gray-100'
-                  }`}>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="p-1 rounded-lg bg-amber-600/10 text-amber-700 shrink-0">
-                        <Award className="h-4 w-4" aria-label="Third Place" />
+                          {isMyRank && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
+                              You
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1 pl-1">
+                          {rg.recipients.map((rec, rIdx) => {
+                            const displayName = rec.is_team
+                              ? rec.team_name
+                              : rec.leader_name || rec.team_name || 'Participant';
+
+                            return (
+                              <div key={rec.team_id || rIdx} className="flex items-center justify-between text-xs">
+                                <span className="font-bold text-gray-900 truncate">
+                                  {displayName}
+                                </span>
+                                {rec.is_team && rec.leader_name && (
+                                  <span className="text-[10px] text-gray-500 font-normal truncate max-w-[140px]">
+                                    (Leader: {rec.leader_name})
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
-                          Third Place
-                        </span>
-                        <span className="text-xs font-black text-gray-900 truncate block">
-                          {res.third_name}
-                        </span>
+                    );
+                  })
+                ) : (
+                  <>
+                    {/* Legacy 1st Place: Winner */}
+                    <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
+                      isWinner ? 'bg-amber-100/70 border border-amber-300 font-bold' : 'bg-slate-50 border border-gray-100'
+                    }`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1 rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
+                          <Trophy className="h-4 w-4" aria-label="First Place" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
+                            Winner
+                          </span>
+                          <span className="text-xs font-black text-gray-900 truncate block">
+                            {res.winner_name}
+                          </span>
+                        </div>
                       </div>
+                      {isWinner && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
+                          You
+                        </span>
+                      )}
                     </div>
-                    {isThird && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
-                        You
-                      </span>
+
+                    {/* Legacy 2nd Place: Runner-Up */}
+                    <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
+                      isRunner ? 'bg-blue-50 border border-blue-300 font-bold' : 'bg-slate-50 border border-gray-100'
+                    }`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-1 rounded-lg bg-slate-500/10 text-slate-600 shrink-0">
+                          <Medal className="h-4 w-4" aria-label="Second Place" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 block">
+                            Runner-Up
+                          </span>
+                          <span className="text-xs font-black text-gray-900 truncate block">
+                            {res.runner_name}
+                          </span>
+                        </div>
+                      </div>
+                      {isRunner && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#003366] text-white text-[9px] font-black uppercase tracking-wider shrink-0">
+                          You
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Legacy 3rd Place */}
+                    {res.has_third_place && res.third_name && (
+                      <div className={`p-2.5 rounded-2xl flex items-center justify-between gap-3 transition ${
+                        isThird ? 'bg-amber-50 border border-amber-300 font-bold' : 'bg-slate-50 border border-gray-100'
+                      }`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="p-1 rounded-lg bg-amber-600/10 text-amber-700 shrink-0">
+                            <Award className="h-4 w-4" aria-label="Third Place" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
+                              Third Place
+                            </span>
+                            <span className="text-xs font-black text-gray-900 truncate block">
+                              {res.third_name}
+                            </span>
+                          </div>
+                        </div>
+                        {isThird && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
+                            You
+                          </span>
+                        )}
+                      </div>
                     )}
-                  </div>
+                  </>
                 )}
               </div>
 
-              {/* Personalized Standing Section (Winner, Runner, Third, or Clean Podium only) */}
-              {isPodiumCandidate ? (
+              {/* Personalized Standing Section */}
+              {isPodiumCandidate || (res.my_rank != null && res.my_rank >= 1) ? (
                 <div className={`p-4 sm:p-5 border-t space-y-3 ${
                   isWinner 
                     ? 'bg-amber-500/10 border-amber-200' 
                     : isRunner 
                     ? 'bg-blue-50/70 border-blue-200' 
-                    : 'bg-amber-50/50 border-amber-200'
+                    : 'bg-purple-50/50 border-purple-200'
                 }`}>
                   <div className="space-y-1">
                     <div className="flex items-center gap-1.5">
@@ -258,9 +360,13 @@ export function StudentPublishedResults({
                         <>
                           <strong>You are the Runner-up of this sub-event!</strong> Your achievement has been officially recognized by KITS-EOS. Please download your official Achievement Certificate.
                         </>
-                      ) : (
+                      ) : isThird ? (
                         <>
                           <strong>You secured Third Place in this sub-event!</strong> We are glad to recognize your achievement. Please download your official Achievement Certificate.
+                        </>
+                      ) : (
+                        <>
+                          <strong>You secured {res.my_rank_label || `${res.my_rank}th Place`} in this sub-event!</strong> We are glad to recognize your achievement. Please download your official Achievement Certificate.
                         </>
                       )}
                     </p>

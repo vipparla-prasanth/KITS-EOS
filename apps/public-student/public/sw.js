@@ -29,16 +29,21 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Activate: Evict old caches from previous deployments and claim clients
+// Activate: Enable navigation preload, evict old caches from previous deployments and claim clients
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
+    (async () => {
+      if (self.registration.navigationPreload) {
+        await self.registration.navigationPreload.enable().catch(() => {});
+      }
+      const keys = await caches.keys();
+      await Promise.all(
         keys
           .filter((key) => key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       );
-    }).then(() => self.clients.claim())
+      await self.clients.claim();
+    })()
   );
 });
 
@@ -90,20 +95,36 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // SPA Navigation requests: Network-first, fall back to cached index.html or offline fallback
+  // SPA Navigation requests: Fast Navigation Preload or Network-First with safe fallback
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put('/index.html', responseClone);
-            });
+      (async () => {
+        try {
+          // 1. Check navigation preload response first
+          const preloadResponse = await event.preloadResponse;
+          if (preloadResponse && preloadResponse.status === 200) {
+            const clone = preloadResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+            return preloadResponse;
           }
-          return response;
-        })
-        .catch(async () => {
+
+          // 2. Fetch from network with a race timeout to protect against high TTFB
+          const fetchPromise = fetch(event.request).then((networkRes) => {
+            if (networkRes && networkRes.status === 200) {
+              const clone = networkRes.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+            }
+            return networkRes;
+          });
+
+          // Timeout network after 2.5s and fallback to cached shell
+          const timeoutPromise = new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('Navigation network timeout')), 2500);
+          });
+
+          return await Promise.race([fetchPromise, timeoutPromise]);
+        } catch {
+          // Fast fallback to cached index.html or shell
           const cachedIndex = await caches.match('/index.html');
           if (cachedIndex) return cachedIndex;
 
@@ -118,7 +139,8 @@ self.addEventListener('fetch', (event) => {
               headers: { 'Content-Type': 'text/html; charset=utf-8' },
             }
           );
-        })
+        }
+      })()
     );
     return;
   }

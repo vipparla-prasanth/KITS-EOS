@@ -51,6 +51,25 @@ export function useFormDraft<T = any>({
   const isMountedRef = useRef<boolean>(true);
   const latestPayloadRef = useRef<{ payload: T; step?: number } | null>(null);
 
+  // Keep title and callbacks in refs so changing title during typing NEVER triggers re-detection
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const onDraftFoundRef = useRef(onDraftFound);
+  onDraftFoundRef.current = onDraftFound;
+
+  // Track session draft resolution so recovery prompt appears AT MOST ONCE per form initialization
+  const initialCheckCompletedRef = useRef<boolean>(false);
+  const sessionPromptResolvedRef = useRef<boolean>(false);
+
+  // Reset check flags only when the target draft entity genuinely changes (e.g. navigation)
+  const currentEntityKey = `${draftType}_${entityId || 'root'}`;
+  const prevEntityKeyRef = useRef<string>(currentEntityKey);
+  if (prevEntityKeyRef.current !== currentEntityKey) {
+    prevEntityKeyRef.current = currentEntityKey;
+    initialCheckCompletedRef.current = false;
+    sessionPromptResolvedRef.current = false;
+  }
+
   // Helpers for local storage persistence
   const getStorageKey = useCallback(() => {
     return `kits_eos_local_draft_${draftType}_${entityId || 'root'}`;
@@ -66,7 +85,7 @@ export function useFormDraft<T = any>({
       const dataToStore = {
         payload,
         step: step || 1,
-        title: title || null,
+        title: titleRef.current || null,
         updated_at: new Date().toISOString(),
         draft_id: currentDraftIdRef.current,
         version: currentVersionRef.current,
@@ -75,7 +94,7 @@ export function useFormDraft<T = any>({
     } catch {
       // non-fatal localStorage quota or disabled state
     }
-  }, [getStorageKey, title]);
+  }, [getStorageKey]);
 
   const clearLocal = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -87,8 +106,9 @@ export function useFormDraft<T = any>({
   }, [getStorageKey]);
 
   // Check for existing draft on initial mount (comparing local vs remote)
+  // This must ONLY run on initial entry, never while typing/autosaving
   const checkForDraft = useCallback(async () => {
-    if (!enabled) return;
+    if (!enabled || initialCheckCompletedRef.current || sessionPromptResolvedRef.current) return;
 
     try {
       setIsInitialLoading(true);
@@ -116,6 +136,14 @@ export function useFormDraft<T = any>({
 
       if (!isMountedRef.current) return;
 
+      // Mark initial check as completed
+      initialCheckCompletedRef.current = true;
+
+      // If user already started typing or resolved the prompt while loading, do not reopen prompt
+      if (sessionPromptResolvedRef.current) {
+        return;
+      }
+
       const remoteFound = drafts.length > 0 ? drafts[0] : null;
 
       // Determine which draft is more recent or authoritative
@@ -136,7 +164,7 @@ export function useFormDraft<T = any>({
           currentVersionRef.current = remoteFound.version;
           setLastSavedAt(new Date(localDraftData.updated_at));
           setHasExistingDraft(true);
-          if (onDraftFound) onDraftFound(merged);
+          if (onDraftFoundRef.current) onDraftFoundRef.current(merged);
         } else {
           // Server snapshot is fresher or equal
           setDraft(remoteFound);
@@ -144,7 +172,7 @@ export function useFormDraft<T = any>({
           currentVersionRef.current = remoteFound.version;
           setLastSavedAt(new Date(remoteFound.updated_at));
           setHasExistingDraft(true);
-          if (onDraftFound) onDraftFound(remoteFound);
+          if (onDraftFoundRef.current) onDraftFoundRef.current(remoteFound);
         }
       } else if (remoteFound) {
         setDraft(remoteFound);
@@ -152,14 +180,14 @@ export function useFormDraft<T = any>({
         currentVersionRef.current = remoteFound.version;
         setLastSavedAt(new Date(remoteFound.updated_at));
         setHasExistingDraft(true);
-        if (onDraftFound) onDraftFound(remoteFound);
+        if (onDraftFoundRef.current) onDraftFoundRef.current(remoteFound);
       } else if (localDraftData) {
         const syntheticDraft: FormDraft<T> = {
           id: localDraftData.draft_id || 'local-draft',
           owner_type: coordinatorToken ? 'COORDINATOR' : 'STUDENT',
           draft_type: draftType,
           entity_id: entityId,
-          title: localDraftData.title || title || 'Local Draft',
+          title: localDraftData.title || titleRef.current || 'Local Draft',
           payload: localDraftData.payload,
           current_step: localDraftData.step || 1,
           version: localDraftData.version || 1,
@@ -171,12 +199,13 @@ export function useFormDraft<T = any>({
         currentVersionRef.current = localDraftData.version || 1;
         setLastSavedAt(new Date(localDraftData.updated_at));
         setHasExistingDraft(true);
-        if (onDraftFound) onDraftFound(syntheticDraft);
+        if (onDraftFoundRef.current) onDraftFoundRef.current(syntheticDraft);
       } else {
         setDraft(null);
         currentDraftIdRef.current = null;
         currentVersionRef.current = 1;
         setHasExistingDraft(false);
+        sessionPromptResolvedRef.current = true;
       }
     } catch (err) {
       console.warn('Draft lookup notice:', err);
@@ -185,7 +214,7 @@ export function useFormDraft<T = any>({
         setIsInitialLoading(false);
       }
     }
-  }, [enabled, coordinatorToken, draftType, entityId, onDraftFound, getStorageKey, title]);
+  }, [enabled, coordinatorToken, draftType, entityId, getStorageKey]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -261,7 +290,7 @@ export function useFormDraft<T = any>({
             token: coordinatorToken,
             draftType,
             entityId,
-            title: title || undefined,
+            title: titleRef.current || undefined,
             payload,
             currentStep: step,
             expectedVersion: currentVersionRef.current,
@@ -271,7 +300,7 @@ export function useFormDraft<T = any>({
           result = await saveUserDraft({
             draftType,
             entityId,
-            title: title || undefined,
+            title: titleRef.current || undefined,
             payload,
             currentStep: step,
             expectedVersion: currentVersionRef.current,
@@ -317,13 +346,16 @@ export function useFormDraft<T = any>({
         return { success: true, message: 'Saved locally' };
       }
     },
-    [enabled, coordinatorToken, draftType, entityId, title, saveToLocal]
+    [enabled, coordinatorToken, draftType, entityId, saveToLocal]
   );
 
   // Trigger autosave:
   // Continuous typing -> writes immediately to local storage, saves to server only at checkpoints or 30s idle
   const triggerAutosave = useCallback(
     (payload: T, step?: number, immediate: boolean = false) => {
+      // Active typing in current session means user has already begun work;
+      // recovery prompt must never interrupt ongoing autosave!
+      sessionPromptResolvedRef.current = true;
       latestPayloadRef.current = { payload, step };
 
       // 1. Immediately persist to localStorage for continuous keystroke safety
@@ -360,6 +392,7 @@ export function useFormDraft<T = any>({
   // Immediate explicit save
   const saveNow = useCallback(
     async (payload: T, step?: number) => {
+      sessionPromptResolvedRef.current = true;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -371,22 +404,30 @@ export function useFormDraft<T = any>({
 
   // User chooses to resume draft
   const resumeDraft = useCallback((): FormDraft<T> | null => {
+    sessionPromptResolvedRef.current = true;
     setHasExistingDraft(false);
     return draft;
   }, [draft]);
 
   // User chooses to start new
   const startNew = useCallback(() => {
+    sessionPromptResolvedRef.current = true;
     clearLocal();
+    setDraft(null);
+    currentDraftIdRef.current = null;
+    currentVersionRef.current = 1;
     setHasExistingDraft(false);
   }, [clearLocal]);
 
   // User explicitly deletes draft (clears both server and local)
   const discardDraft = useCallback(async (): Promise<boolean> => {
+    sessionPromptResolvedRef.current = true;
     clearLocal();
     const draftIdToDelete = currentDraftIdRef.current || draft?.id;
     if (!draftIdToDelete || draftIdToDelete === 'local-draft') {
       setDraft(null);
+      currentDraftIdRef.current = null;
+      currentVersionRef.current = 1;
       setHasExistingDraft(false);
       return true;
     }
@@ -414,6 +455,7 @@ export function useFormDraft<T = any>({
   }, [coordinatorToken, draft?.id, clearLocal]);
 
   const clearLocalDraftState = useCallback(() => {
+    sessionPromptResolvedRef.current = true;
     clearLocal();
     setDraft(null);
     currentDraftIdRef.current = null;

@@ -35,7 +35,8 @@ import {
   MinusSquare,
   Calendar,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Filter,
 } from 'lucide-react';
 
 import { DigitalIdCardModal } from '../../components/credentials/DigitalIdCardModal';
@@ -47,6 +48,7 @@ import {
   REGISTRATION_REPORT_HEADERS,
   getRegistrationExportFilename 
 } from '@kits-eos/shared/src/utils/export';
+import { matchRegistration } from './registrationSearchLogic';
 
 export function RegistrationsList() {
   const [registrations, setRegistrations] = useState<Registration[]>([]);
@@ -86,15 +88,28 @@ export function RegistrationsList() {
   // Attendance & Payment States
   const [attendanceMap, setAttendanceMap] = useState<Record<string, any>>({});
   const [paymentsMap, setPaymentsMap] = useState<Record<string, any>>({});
-  const [attendanceFilter, setAttendanceFilter] = useState<'ALL' | 'ATTENDED' | 'NOT_ATTENDED'>('ALL');
+  // Filter-First Application State (Part B)
+  const [hasAppliedFilters, setHasAppliedFilters] = useState(false);
 
-  // Filters
+  // Active Committed Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
   const [subEventFilter, setSubEventFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'CONFIRMED' | 'PENDING_PAYMENT' | 'CANCELLED'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'SOLO' | 'TEAM'>('ALL');
   const [dateFilter, setDateFilter] = useState<string>('');
+  const [attendanceFilter, setAttendanceFilter] = useState<'ALL' | 'ATTENDED' | 'NOT_ATTENDED'>('ALL');
+  const [sectionFilter, setSectionFilter] = useState<string>('ALL');
+
+  // Interactive Draft Filters (User can adjust before explicit "Apply Filters" action)
+  const [draftSearchQuery, setDraftSearchQuery] = useState('');
+  const [draftEventFilter, setDraftEventFilter] = useState<string>('ALL');
+  const [draftSubEventFilter, setDraftSubEventFilter] = useState<string>('ALL');
+  const [draftStatusFilter, setDraftStatusFilter] = useState<'ALL' | 'CONFIRMED' | 'PENDING_PAYMENT' | 'CANCELLED'>('ALL');
+  const [draftTypeFilter, setDraftTypeFilter] = useState<'ALL' | 'SOLO' | 'TEAM'>('ALL');
+  const [draftDateFilter, setDraftDateFilter] = useState<string>('');
+  const [draftAttendanceFilter, setDraftAttendanceFilter] = useState<'ALL' | 'ATTENDED' | 'NOT_ATTENDED'>('ALL');
+  const [draftSectionFilter, setDraftSectionFilter] = useState<string>('ALL');
 
   // Converts administrator's local calendar day to UTC timestamp boundaries for PostgreSQL query
   const getLocalDayTimestampBounds = (dateStr: string) => {
@@ -185,7 +200,7 @@ export function RegistrationsList() {
         supabase.from('sub_events').select('id, name, category_id, event_id, participation_type, categories(id, name, event_id)').order('name'),
         regQuery,
         supabase.from('documents').select('id, owner_id, entity_type, entity_id, storage_path, file_name, mime_type, size_bytes, uploaded_at'),
-        supabase.from('student_profiles').select('user_id, roll_number, full_name, college, department, year_of_study, phone, users(id, email)'),
+        supabase.from('student_profiles').select('user_id, roll_number, full_name, college, department, other_department, year_of_study, phone, section, other_section, users(id, email)'),
         supabase.from('attendance_records').select('id, sub_event_id, team_id, scanned_member_id, check_in_time, checked_in_by'),
         supabase.from('payments').select('id, registration_id, amount, reference_id, status, payment_method, created_at')
       ]);
@@ -353,7 +368,9 @@ export function RegistrationsList() {
 
     const name = member?.snapshot_name || profile?.full_name || 'Participant';
     const rollNumber = member?.snapshot_roll_number || profile?.roll_number || 'Not provided';
-    const department = member?.snapshot_department || profile?.department || 'Not provided';
+    const department = member?.snapshot_department || (profile?.department === 'OTHER' ? profile?.other_department || 'Other' : profile?.department) || 'Not provided';
+    const rawSection = member?.snapshot_section || profile?.section || null;
+    const section = rawSection === 'OTHER' ? (profile?.other_section || 'Other') : rawSection;
     const year = member?.snapshot_year || profile?.year_of_study || 1;
     const college = member?.snapshot_college || (isLeader ? profile?.college : null) || 'KITS Akshar Institute of Technology';
     const manualToken = member?.manual_token || 'Not assigned';
@@ -361,7 +378,7 @@ export function RegistrationsList() {
     const phone = profile?.phone || 'Not provided';
     const email = profile?.users?.email || 'Not provided';
 
-    return { name, rollNumber, department, year, college, manualToken, qrIdentity, phone, email };
+    return { name, rollNumber, department, section, year, college, manualToken, qrIdentity, phone, email };
   };
 
   const hasRegistrationAttended = (reg: any) => {
@@ -371,73 +388,25 @@ export function RegistrationsList() {
 
   // Filtered registrations
   const filteredRegistrations = useMemo(() => {
-    return registrations.filter((reg) => {
-      const sub = reg.sub_events;
-      const { team, members } = resolveTeamData(reg);
-      const leaderMember = members.find(m => m.is_leader) || members[0];
-      const leaderDetails = resolveMemberDetails(leaderMember, reg);
-      const isTeam = members.length > 1 || (team?.team_name && team.team_name.trim().length > 0 && team.team_name !== 'Solo Participant');
-
-      // Registration creation date filter (Local institutional calendar date)
-      if (dateFilter) {
-        const { localStart, localNext } = getLocalDayTimestampBounds(dateFilter);
-        const createdDate = new Date(reg.created_at);
-        if (createdDate < localStart || createdDate >= localNext) return false;
-      }
-
-      // Event filter
-      if (eventFilter !== 'ALL') {
-        const parentEventId = sub?.event_id || sub?.categories?.event_id || sub?.categories?.events?.id;
-        if (parentEventId !== eventFilter) return false;
-      }
-
-      // Sub-event filter
-      if (subEventFilter !== 'ALL') {
-        if (reg.sub_event_id !== subEventFilter) return false;
-      }
-
-      // Status filter
-      if (statusFilter !== 'ALL') {
-        if (reg.status !== statusFilter) return false;
-      }
-
-      // Type filter (Solo vs Team)
-      if (typeFilter !== 'ALL') {
-        if (typeFilter === 'SOLO' && isTeam) return false;
-        if (typeFilter === 'TEAM' && !isTeam) return false;
-      }
-
-      // Attendance filter
-      if (attendanceFilter === 'ATTENDED' && !hasRegistrationAttended(reg)) return false;
-      if (attendanceFilter === 'NOT_ATTENDED' && hasRegistrationAttended(reg)) return false;
-
-      // Search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const idMatch = reg.id.toLowerCase().includes(q);
-        const subNameMatch = sub?.name?.toLowerCase().includes(q) || false;
-        const teamNameMatch = team?.team_name?.toLowerCase().includes(q) || false;
-        const leaderNameMatch = leaderDetails.name.toLowerCase().includes(q);
-        const rollMatch = leaderDetails.rollNumber.toLowerCase().includes(q);
-        const deptMatch = leaderDetails.department.toLowerCase().includes(q);
-        const collegeMatch = leaderDetails.college.toLowerCase().includes(q);
-        const emailMatch = leaderDetails.email.toLowerCase().includes(q);
-
-        // Check any member in team
-        const anyMemberMatch = members.some((m) => {
-          const mDetails = resolveMemberDetails(m, reg);
-          return mDetails.name.toLowerCase().includes(q) ||
-                 mDetails.rollNumber.toLowerCase().includes(q) ||
-                 mDetails.email.toLowerCase().includes(q) ||
-                 mDetails.manualToken.toLowerCase().includes(q);
-        });
-
-        return idMatch || subNameMatch || teamNameMatch || leaderNameMatch || rollMatch || deptMatch || collegeMatch || emailMatch || anyMemberMatch;
-      }
-
-      return true;
-    });
-  }, [registrations, searchQuery, eventFilter, subEventFilter, statusFilter, typeFilter, attendanceFilter, dateFilter, profilesMap, attendanceMap]);
+    const params = {
+      searchQuery,
+      eventFilter,
+      subEventFilter,
+      statusFilter,
+      typeFilter,
+      attendanceFilter,
+      dateFilter,
+      sectionFilter,
+    };
+    const helpers = {
+      resolveTeamData,
+      resolveMemberDetails,
+      hasRegistrationAttended,
+      getLocalDayTimestampBounds,
+      events,
+    };
+    return registrations.filter((reg) => matchRegistration(reg, params, helpers));
+  }, [registrations, searchQuery, eventFilter, subEventFilter, statusFilter, typeFilter, attendanceFilter, dateFilter, sectionFilter, profilesMap, attendanceMap, events, resolveMemberDetails]);
 
   // Pagination State (25 registrations per page)
   const [currentPage, setCurrentPage] = useState(1);
@@ -445,7 +414,7 @@ export function RegistrationsList() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, eventFilter, subEventFilter, statusFilter, typeFilter, attendanceFilter, dateFilter]);
+  }, [searchQuery, eventFilter, subEventFilter, statusFilter, typeFilter, attendanceFilter, dateFilter, sectionFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRegistrations.length / PAGE_SIZE));
   const paginatedRegistrations = useMemo(() => {
@@ -717,45 +686,78 @@ export function RegistrationsList() {
     });
   };
 
-  // Dynamic Sub-events strictly available under selected event filter
-  const availableSubEvents = useMemo(() => {
-    if (eventFilter === 'ALL') return [];
+  // Dynamic Sub-events strictly available under draft event filter
+  const availableDraftSubEvents = useMemo(() => {
+    if (draftEventFilter === 'ALL') return [];
     return subEvents.filter(s => {
       const parentId = s.event_id || (s.categories as any)?.event_id;
-      return parentId === eventFilter;
+      return parentId === draftEventFilter;
     });
-  }, [subEvents, eventFilter]);
+  }, [subEvents, draftEventFilter]);
 
-  // Handler when Main Event filter changes (resets Sub-Event to ALL)
-  const handleEventFilterChange = (newEventId: string) => {
-    setEventFilter(newEventId);
-    setSubEventFilter('ALL');
+  // Handler when Draft Main Event filter changes (resets draft Sub-Event to ALL)
+  const handleDraftEventChange = (newEventId: string) => {
+    setDraftEventFilter(newEventId);
+    setDraftSubEventFilter('ALL');
   };
 
-  // Handler when Registration Date filter changes (triggers server-side query)
-  const handleDateChange = (newDate: string) => {
-    setDateFilter(newDate);
-    loadData(false, newDate);
+  const handleApplyFilters = () => {
+    setSearchQuery(draftSearchQuery);
+    setEventFilter(draftEventFilter);
+    setSubEventFilter(draftSubEventFilter);
+    setStatusFilter(draftStatusFilter);
+    setTypeFilter(draftTypeFilter);
+    setDateFilter(draftDateFilter);
+    setAttendanceFilter(draftAttendanceFilter);
+    setSectionFilter(draftSectionFilter);
+    setHasAppliedFilters(true);
+
+    if (draftDateFilter !== dateFilter) {
+      loadData(false, draftDateFilter);
+    }
   };
 
-  const hasActiveFilters = Boolean(
-    dateFilter ||
-    eventFilter !== 'ALL' ||
-    subEventFilter !== 'ALL' ||
-    statusFilter !== 'ALL' ||
-    typeFilter !== 'ALL' ||
-    attendanceFilter !== 'ALL' ||
-    searchQuery.trim()
-  );
+  const handleApplyOverall = () => {
+    setDraftSearchQuery('');
+    setDraftEventFilter('ALL');
+    setDraftSubEventFilter('ALL');
+    setDraftStatusFilter('ALL');
+    setDraftTypeFilter('ALL');
+    setDraftDateFilter('');
+    setDraftAttendanceFilter('ALL');
+    setDraftSectionFilter('ALL');
 
-  const handleClearAllFilters = () => {
-    setDateFilter('');
+    setSearchQuery('');
     setEventFilter('ALL');
     setSubEventFilter('ALL');
     setStatusFilter('ALL');
     setTypeFilter('ALL');
+    setDateFilter('');
     setAttendanceFilter('ALL');
+    setSectionFilter('ALL');
+    setHasAppliedFilters(true);
+    loadData(false, '');
+  };
+
+  const handleClearAllFilters = () => {
+    setDraftSearchQuery('');
+    setDraftEventFilter('ALL');
+    setDraftSubEventFilter('ALL');
+    setDraftStatusFilter('ALL');
+    setDraftTypeFilter('ALL');
+    setDraftDateFilter('');
+    setDraftAttendanceFilter('ALL');
+    setDraftSectionFilter('ALL');
+
     setSearchQuery('');
+    setEventFilter('ALL');
+    setSubEventFilter('ALL');
+    setStatusFilter('ALL');
+    setTypeFilter('ALL');
+    setDateFilter('');
+    setAttendanceFilter('ALL');
+    setSectionFilter('ALL');
+    setHasAppliedFilters(false);
     loadData(false, '');
   };
 
@@ -814,13 +816,15 @@ export function RegistrationsList() {
                         null;
         const name = member?.snapshot_name || profile?.full_name || 'Participant';
         const rollNumber = member?.snapshot_roll_number || profile?.roll_number || 'Not provided';
-        const department = member?.snapshot_department || profile?.department || 'Not provided';
+        const department = member?.snapshot_department || (profile?.department === 'OTHER' ? profile?.other_department || 'Other' : profile?.department) || 'Not provided';
+        const rawSection = member?.snapshot_section || profile?.section || null;
+        const section = rawSection === 'OTHER' ? (profile?.other_section || 'Other') : rawSection;
         const year = member?.snapshot_year || profile?.year_of_study || 1;
         const college = member?.snapshot_college || (isLeader ? profile?.college : null) || 'KITS Akshar Institute of Technology';
         const manualToken = member?.manual_token || 'Not assigned';
         const phone = profile?.phone || 'Not provided';
         const email = profile?.users?.email || 'Not provided';
-        return { name, rollNumber, department, year, college, manualToken, phone, email };
+        return { name, rollNumber, department, section, year, college, manualToken, phone, email };
       };
 
       const leaderDetails = resolveDetails(leaderMember);
@@ -837,8 +841,9 @@ export function RegistrationsList() {
           const roleLabel = m.is_leader ? 'Leader' : `Member ${i + 1}`;
           const rollPart = d.rollNumber !== 'Not provided' ? d.rollNumber : 'No Roll';
           const deptPart = d.department !== 'Not provided' ? `, ${d.department}` : '';
+          const secPart = d.section ? (d.section.length === 1 ? `, Sec ${d.section}` : `, ${d.section}`) : ', Unassigned';
           const collegePart = d.college ? `, ${d.college}` : '';
-          return `[${roleLabel}] ${d.name} (${rollPart}${deptPart}${collegePart})`;
+          return `[${roleLabel}] ${d.name} (${rollPart}${deptPart}${secPart}${collegePart})`;
         }).join('; ');
       }
 
@@ -847,6 +852,7 @@ export function RegistrationsList() {
         leaderDetails.name,
         leaderDetails.rollNumber,
         leaderDetails.department,
+        leaderDetails.section ? (leaderDetails.section.length === 1 ? `Sec ${leaderDetails.section}` : leaderDetails.section) : 'Unassigned',
         leaderDetails.year ? `Year ${leaderDetails.year}` : '—',
         leaderDetails.college,
         reg.created_at ? formatDateTime12h(reg.created_at) : '—',
@@ -979,7 +985,7 @@ export function RegistrationsList() {
     const [paymentsData, attendanceData, profilesData] = await Promise.all([
       chunkIn<any>('payments', 'id, registration_id, amount, reference_id, status, payment_method', 'registration_id', uniqueRegIds),
       chunkIn<any>('attendance_records', 'id, scanned_member_id, check_in_time', 'scanned_member_id', uniqueMemberIds),
-      chunkIn<any>('student_profiles', 'user_id, roll_number, full_name, college, department, year_of_study, phone, users(id, email)', 'user_id', uniqueUserIds)
+      chunkIn<any>('student_profiles', 'user_id, roll_number, full_name, college, department, other_department, year_of_study, phone, section, other_section, users(id, email)', 'user_id', uniqueUserIds)
     ]);
 
     const pMap: Record<string, any> = {};
@@ -1075,13 +1081,13 @@ export function RegistrationsList() {
     }
   };
 
-  // Metric aggregates
-  const totalCount = registrations.length;
-  const confirmedCount = registrations.filter(r => r.status === 'CONFIRMED').length;
-  const pendingCount = registrations.filter(r => r.status === 'PENDING_PAYMENT').length;
-  const totalStudents = registrations.reduce((acc, r) => {
-    const team = r.teams && r.teams.length > 0 ? r.teams[0] : null;
-    return acc + (team?.team_members?.length || (r.status !== 'CANCELLED' ? 1 : 0));
+  // Metric aggregates (calculated from filtered dataset per Part B requirements)
+  const totalCount = filteredRegistrations.length;
+  const confirmedCount = filteredRegistrations.filter(r => r.status === 'CONFIRMED').length;
+  const pendingCount = filteredRegistrations.filter(r => r.status === 'PENDING_PAYMENT').length;
+  const totalStudents = filteredRegistrations.reduce((acc, r) => {
+    const { members } = resolveTeamData(r);
+    return acc + (members.length || (r.status !== 'CANCELLED' ? 1 : 0));
   }, 0);
 
   return (
@@ -1102,6 +1108,7 @@ export function RegistrationsList() {
         </div>
       )}
 
+      {/* 1. Page Header & Export Excel Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <PageHeader
           title="Student Registrations"
@@ -1122,69 +1129,51 @@ export function RegistrationsList() {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex items-center gap-4">
-          <div className="p-3 bg-red-50 text-kits-red rounded-lg">
-            <ClipboardList className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Total Registrations</p>
-            <p className="text-2xl font-black text-gray-900">{totalCount}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex items-center gap-4">
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-lg">
-            <CheckCircle2 className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Confirmed</p>
-            <p className="text-2xl font-black text-emerald-700">{confirmedCount}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex items-center gap-4">
-          <div className="p-3 bg-amber-50 text-amber-600 rounded-lg">
-            <Clock className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Pending Payment</p>
-            <p className="text-2xl font-black text-amber-700">{pendingCount}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-2xs flex items-center gap-4">
-          <div className="p-3 bg-blue-50 text-kits-blue rounded-lg">
-            <Users className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Total Students</p>
-            <p className="text-2xl font-black text-kits-blue">{totalStudents}</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs space-y-3">
+      {/* 2. Search and Filter Panel (Filter-First Layout - Part B) */}
+      <div className="bg-white p-5 rounded-2xl border-2 border-gray-200 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="relative flex-1 w-full">
             <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-gray-400" />
             <input
               type="text"
               placeholder="Search by Student Name, Roll No, Team, Department, or Reg ID..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-1 focus:ring-kits-red focus:border-kits-red"
+              value={draftSearchQuery}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraftSearchQuery(val);
+                setSearchQuery(val);
+                if (!hasAppliedFilters && val.trim().length > 0) {
+                  setHasAppliedFilters(true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleApplyFilters();
+                }
+              }}
+              className="w-full pl-10 pr-9 py-2 text-sm border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
             />
+            {draftSearchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftSearchQuery('');
+                  setSearchQuery('');
+                }}
+                className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 transition cursor-pointer"
+                title="Clear search"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto flex-wrap">
-            {/* Attendance Filter */}
+            {/* Scope / Attendance Filter */}
             <select
-              value={attendanceFilter}
-              onChange={(e) => setAttendanceFilter(e.target.value as any)}
-              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-lg px-3 py-2 focus:ring-1 focus:ring-kits-red focus:border-kits-red"
+              value={draftAttendanceFilter}
+              onChange={(e) => setDraftAttendanceFilter(e.target.value as any)}
+              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
               title="Filter registrations by attendance status"
             >
               <option value="ALL">Overall Registrations</option>
@@ -1194,9 +1183,9 @@ export function RegistrationsList() {
 
             {/* Status Filter */}
             <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-lg px-3 py-2 focus:ring-1 focus:ring-kits-red focus:border-kits-red"
+              value={draftStatusFilter}
+              onChange={(e) => setDraftStatusFilter(e.target.value as any)}
+              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
             >
               <option value="ALL">All Statuses</option>
               <option value="CONFIRMED">Confirmed</option>
@@ -1204,34 +1193,39 @@ export function RegistrationsList() {
               <option value="CANCELLED">Cancelled</option>
             </select>
 
-            {/* Type Filter */}
+            {/* Mode Filter */}
             <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as any)}
-              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-lg px-3 py-2 focus:ring-1 focus:ring-kits-red focus:border-kits-red"
+              value={draftTypeFilter}
+              onChange={(e) => setDraftTypeFilter(e.target.value as any)}
+              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
             >
               <option value="ALL">All Modes (Solo/Team)</option>
               <option value="SOLO">Solo Only</option>
               <option value="TEAM">Team Only</option>
             </select>
 
-            {/* Quick Export Button */}
-            <DownloadButton
-              onDownload={handleExportExcel}
-              label="Export Excel"
-              preparingLabel="Preparing..."
-              downloadingLabel="Exporting..."
-              completedLabel="Exported"
-              variant="success"
-              size="sm"
-              icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
-              title="Download filtered student registration roster as Excel (.xlsx)"
-            />
+            {/* Section Filter */}
+            <select
+              value={draftSectionFilter}
+              onChange={(e) => setDraftSectionFilter(e.target.value)}
+              className="bg-white border border-gray-300 text-gray-700 text-xs font-bold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
+              title="Filter registrations by section"
+            >
+              <option value="ALL">All Sections</option>
+              <option value="UNASSIGNED">Unassigned Only</option>
+              <option value="A">Section A</option>
+              <option value="B">Section B</option>
+              <option value="C">Section C</option>
+              <option value="D">Section D</option>
+              <option value="E">Section E</option>
+              <option value="F">Section F</option>
+              <option value="OTHER">Custom Section (Other)</option>
+            </select>
           </div>
         </div>
 
         {/* Cascading Event, Sub-Event & Registration Date Selectors */}
-        <div className="pt-2 border-t border-gray-100 flex flex-col lg:flex-row items-center gap-3">
+        <div className="pt-3 border-t border-gray-100 flex flex-col lg:flex-row items-center gap-3">
           {/* Registration Date Filter */}
           <div className="flex items-center gap-2 w-full lg:w-1/3">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap flex items-center gap-1">
@@ -1242,16 +1236,16 @@ export function RegistrationsList() {
               <input
                 id="reg-date-filter"
                 type="date"
-                value={dateFilter}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="w-full bg-white border border-gray-300 text-gray-700 text-xs font-semibold rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-kits-red focus:border-kits-red cursor-pointer"
-                title="Filter registrations created on this calendar date (Institutional Local Timezone)"
+                value={draftDateFilter}
+                onChange={(e) => setDraftDateFilter(e.target.value)}
+                className="w-full bg-white border border-gray-300 text-gray-700 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red cursor-pointer"
+                title="Filter registrations created on this calendar date"
               />
-              {dateFilter && (
+              {draftDateFilter && (
                 <button
                   type="button"
-                  onClick={() => handleDateChange('')}
-                  className="absolute right-8 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100 cursor-pointer"
+                  onClick={() => setDraftDateFilter('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100 cursor-pointer"
                   title="Clear date filter"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1264,9 +1258,9 @@ export function RegistrationsList() {
           <div className="flex items-center gap-2 w-full lg:w-1/3">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">Event:</span>
             <select
-              value={eventFilter}
-              onChange={(e) => handleEventFilterChange(e.target.value)}
-              className="w-full bg-white border border-gray-300 text-gray-700 text-xs font-semibold rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-kits-red focus:border-kits-red cursor-pointer"
+              value={draftEventFilter}
+              onChange={(e) => handleDraftEventChange(e.target.value)}
+              className="w-full bg-white border border-gray-300 text-gray-700 text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red cursor-pointer"
             >
               <option value="ALL">All Main Events</option>
               {events.map((ev) => (
@@ -1275,26 +1269,26 @@ export function RegistrationsList() {
             </select>
           </div>
 
-          {/* Sub-Event Selector (Disabled until Main Event is chosen) */}
+          {/* Sub-Event Selector (Disabled until compatible Main Event is chosen) */}
           <div className="flex items-center gap-2 w-full lg:w-1/3">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">Sub-Event:</span>
             <select
-              disabled={eventFilter === 'ALL'}
-              value={subEventFilter}
-              onChange={(e) => setSubEventFilter(e.target.value)}
-              className={`w-full border text-xs font-semibold rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-kits-red focus:border-kits-red ${
-                eventFilter === 'ALL'
+              disabled={draftEventFilter === 'ALL'}
+              value={draftSubEventFilter}
+              onChange={(e) => setDraftSubEventFilter(e.target.value)}
+              className={`w-full border text-xs font-semibold rounded-xl px-3 py-2 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red ${
+                draftEventFilter === 'ALL'
                   ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
                   : 'bg-white text-gray-700 border-gray-300 cursor-pointer'
               }`}
-              title={eventFilter === 'ALL' ? 'Select a Main Event first to choose sub-events' : 'Select a Sub-Event'}
+              title={draftEventFilter === 'ALL' ? 'Select a Main Event first to choose sub-events' : 'Select a Sub-Event'}
             >
-              {eventFilter === 'ALL' ? (
+              {draftEventFilter === 'ALL' ? (
                 <option value="ALL">Select a Main Event First</option>
               ) : (
                 <>
                   <option value="ALL">All Sub-Events in this Event</option>
-                  {availableSubEvents.map((sub) => (
+                  {availableDraftSubEvents.map((sub) => (
                     <option key={sub.id} value={sub.id}>{sub.name}</option>
                   ))}
                 </>
@@ -1302,19 +1296,100 @@ export function RegistrationsList() {
             </select>
           </div>
 
-          {/* Clear Filters Button */}
-          {hasActiveFilters && (
+          {/* Actions: Apply Filters & Reset */}
+          <div className="flex items-center gap-2 w-full lg:w-auto shrink-0 justify-end pt-1 lg:pt-0">
             <button
               type="button"
-              onClick={handleClearAllFilters}
-              className="px-3 py-1.5 text-xs font-bold text-gray-600 hover:text-kits-red bg-gray-50 hover:bg-red-50 border border-gray-200 hover:border-red-200 rounded-lg transition cursor-pointer whitespace-nowrap shrink-0"
-              title="Reset all date, event, status, mode, and search filters"
+              onClick={handleApplyFilters}
+              className="inline-flex items-center gap-1.5 px-5 py-2 bg-kits-red hover:bg-kits-red/90 text-white text-xs font-bold rounded-xl transition shadow-sm cursor-pointer"
             >
-              Clear Filters
+              <Filter className="h-3.5 w-3.5" />
+              <span>Apply Filters</span>
             </button>
-          )}
+
+            {(hasAppliedFilters || draftSearchQuery || draftDateFilter || draftEventFilter !== 'ALL' || draftSubEventFilter !== 'ALL' || draftStatusFilter !== 'ALL' || draftTypeFilter !== 'ALL' || draftAttendanceFilter !== 'ALL' || draftSectionFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                className="px-3.5 py-2 text-xs font-bold text-gray-600 hover:text-kits-red bg-gray-100 hover:bg-red-50 border border-gray-200 hover:border-red-200 rounded-xl transition cursor-pointer whitespace-nowrap"
+                title="Reset all filters"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Initial Filter-First Placeholder (Part B2) */}
+      {!hasAppliedFilters ? (
+        <div className="bg-white rounded-2xl border border-gray-200/80 p-10 sm:p-14 text-center space-y-4 shadow-2xs">
+          <div className="w-14 h-14 bg-red-50 text-kits-red rounded-2xl flex items-center justify-center mx-auto shadow-2xs">
+            <Filter className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base sm:text-lg font-bold text-gray-900">
+              Apply Filters to Inspect Registrations
+            </h3>
+            <p className="text-xs sm:text-sm text-gray-500 max-w-md mx-auto leading-relaxed">
+              Use the filter panel above to select your target event, date, or scope, then click <strong>Apply Filters</strong> to display matching records and summary metrics.
+            </p>
+          </div>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={handleApplyOverall}
+              className="inline-flex items-center px-5 py-2.5 bg-kits-blue hover:bg-kits-blue/90 text-white text-xs font-bold rounded-xl transition shadow-xs space-x-2 cursor-pointer"
+            >
+              <Layers className="w-4 h-4" />
+              <span>Load Overall Registrations</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 3. Summary Cards (Calculated from filtered dataset - Part B1/B2) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-4">
+              <div className="p-3 bg-red-50 text-kits-red rounded-xl">
+                <ClipboardList className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Filtered Registrations</p>
+                <p className="text-2xl font-black text-gray-900">{totalCount}</p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-4">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Confirmed</p>
+                <p className="text-2xl font-black text-emerald-700">{confirmedCount}</p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-4">
+              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                <Clock className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Pending Payment</p>
+                <p className="text-2xl font-black text-amber-700">{pendingCount}</p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-4">
+              <div className="p-3 bg-blue-50 text-kits-blue rounded-xl">
+                <Users className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Total Participants</p>
+                <p className="text-2xl font-black text-kits-blue">{totalStudents}</p>
+              </div>
+            </div>
+          </div>
 
       {/* Dedicated Date-Wise Registration Report Banner */}
       {dateFilter && (
@@ -1503,13 +1578,15 @@ export function RegistrationsList() {
         <EmptyState
           title="No Registrations Found"
           description={
-            dateFilter && subEventFilter !== 'ALL'
+            searchQuery.trim()
+              ? `No registrations matched "${searchQuery.trim()}". Try searching by another student name, roll number, phone, email, team, or ID.`
+              : dateFilter && subEventFilter !== 'ALL'
               ? "No registrations were created on this date for this sub-event."
               : dateFilter
                 ? "No registrations were created on this date."
                 : subEventFilter !== 'ALL'
                   ? "No registrations found for this sub-event."
-                  : searchQuery || eventFilter !== 'ALL' || statusFilter !== 'ALL' || typeFilter !== 'ALL' || attendanceFilter !== 'ALL'
+                  : eventFilter !== 'ALL' || statusFilter !== 'ALL' || typeFilter !== 'ALL' || attendanceFilter !== 'ALL' || sectionFilter !== 'ALL'
                     ? "No registrations match your selected filter criteria."
                     : "No student registrations have been submitted yet."
           }
@@ -1615,7 +1692,7 @@ export function RegistrationsList() {
                         {leaderDetails.name}
                       </div>
                       <div className="text-[11px] text-gray-500 font-mono">
-                        {leaderDetails.rollNumber !== 'Not provided' ? leaderDetails.rollNumber : 'Roll: Not provided'} • {leaderDetails.department !== 'Not provided' ? leaderDetails.department : 'Dept: Not provided'}
+                        {leaderDetails.rollNumber !== 'Not provided' ? leaderDetails.rollNumber : 'Roll: Not provided'} • {leaderDetails.department !== 'Not provided' ? leaderDetails.department : 'Dept: Not provided'} • <span className={leaderDetails.section ? 'text-gray-700 font-semibold' : 'text-amber-600 font-semibold'}>{leaderDetails.section ? (leaderDetails.section.length === 1 ? `Sec ${leaderDetails.section}` : leaderDetails.section) : 'Unassigned'}</span>
                       </div>
                     </div>
 
@@ -1697,7 +1774,7 @@ export function RegistrationsList() {
                                 </div>
                                 <div className="text-[11px] font-mono text-gray-600">{mDetails.rollNumber}</div>
                                 <div className="text-[11px] text-gray-500">
-                                  {mDetails.department} (Year {mDetails.year})
+                                  {mDetails.department} (Year {mDetails.year}) • <span className={mDetails.section ? 'text-gray-700 font-semibold' : 'text-amber-600 font-semibold'}>{mDetails.section ? (mDetails.section.length === 1 ? `Sec ${mDetails.section}` : mDetails.section) : 'Unassigned'}</span>
                                 </div>
                                 <div className="text-[10px] text-gray-400 truncate">{mDetails.college}</div>
                                 <div className="pt-1.5 border-t border-gray-100 flex items-center justify-between text-[10px] font-mono text-gray-400">
@@ -1854,6 +1931,8 @@ export function RegistrationsList() {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Two-Step Registration Deletion Confirmation Modal (Single & Bulk) */}

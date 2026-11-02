@@ -10,8 +10,19 @@ import {
   Layers,
   UserCheck,
   Sparkles,
+  GraduationCap,
 } from 'lucide-react';
-import { assessmentService, supabase, extractErrorMessage } from '@kits-eos/shared';
+import {
+  assessmentService,
+  supabase,
+  extractErrorMessage,
+  ACADEMIC_YEARS,
+  ALL_DEPARTMENTS_OPTION,
+  ALL_SECTIONS_OPTION,
+  DEPARTMENTS,
+  getSectionsForDepartment,
+  type AcademicYear,
+} from '@kits-eos/shared';
 
 export function AssessmentCreate() {
   const navigate = useNavigate();
@@ -28,10 +39,17 @@ export function AssessmentCreate() {
     '4. Answers are autosaved automatically upon selection.'
   );
   const [durationMinutes, setDurationMinutes] = useState(60);
+  const [totalQuestionsCount, setTotalQuestionsCount] = useState(10);
   const [passingPercentage, setPassingPercentage] = useState(40);
   const [includeInGlobalLeaderboard, setIncludeInGlobalLeaderboard] = useState(false);
   const [randomizeQuestions, setRandomizeQuestions] = useState(false);
   const [randomizeOptions, setRandomizeOptions] = useState(false);
+
+  // Audience Eligibility (Part A1)
+  const [eligibleYear, setEligibleYear] = useState<AcademicYear>('1st Year');
+  const [eligibleDepartment, setEligibleDepartment] = useState<string>(ALL_DEPARTMENTS_OPTION);
+  const [eligibleSection, setEligibleSection] = useState<string>(ALL_SECTIONS_OPTION);
+
   const [eventId, setEventId] = useState<string>('');
   const [subEventId, setSubEventId] = useState<string>('');
   const [eventsList, setEventsList] = useState<Array<{ id: string; name: string }>>([]);
@@ -85,6 +103,12 @@ export function AssessmentCreate() {
       return;
     }
 
+    if (totalQuestionsCount < 1) {
+      setError('Total questions count must be at least 1.');
+      return;
+    }
+
+
     if (passingPercentage < 0 || passingPercentage > 100) {
       setError('Passing percentage must be between 0 and 100.');
       return;
@@ -119,6 +143,11 @@ export function AssessmentCreate() {
       }
     }
 
+    if (!eligibleYear) {
+      setError('Academic year is required before publishing an assessment.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const { data, error: err } = await assessmentService.createAssessment({
@@ -126,6 +155,7 @@ export function AssessmentCreate() {
         description: description.trim(),
         instructions: instructions.trim(),
         duration_minutes: durationMinutes,
+        total_questions_count: totalQuestionsCount,
         start_time: start.toISOString(),
         end_time: end.toISOString(),
         passing_percentage: passingPercentage,
@@ -134,6 +164,9 @@ export function AssessmentCreate() {
         randomize_options: randomizeOptions,
         event_id: eventId || null,
         sub_event_id: subEventId || null,
+        eligible_year: eligibleYear,
+        eligible_department: eligibleDepartment,
+        eligible_section: eligibleSection,
       });
 
       if (err) throw err;
@@ -284,6 +317,25 @@ export function AssessmentCreate() {
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
+              <Layers className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
+              Total Number of Questions <span className="text-kits-red">*</span>
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={500}
+              required
+              value={totalQuestionsCount}
+              onChange={(e) => setTotalQuestionsCount(parseInt(e.target.value) || 1)}
+              className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+            />
+            <p className="text-xs text-gray-400 mt-1">
+              Planned number of questions for this examination.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
               <Award className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
               Passing Percentage (%) <span className="text-kits-red">*</span>
             </label>
@@ -300,6 +352,83 @@ export function AssessmentCreate() {
             <p className="text-xs text-gray-400 mt-1">
               Minimum score percentage required to pass.
             </p>
+          </div>
+        </div>
+
+        {/* Audience Eligibility & Cohort Targeting (Part A1) */}
+        <div className="pt-4 border-t border-gray-100 space-y-4">
+          <div className="flex items-center space-x-2 text-xs font-bold text-gray-700 uppercase tracking-wider">
+            <GraduationCap className="w-4 h-4 text-kits-red" />
+            <span>Audience Eligibility & Cohort Targeting</span>
+          </div>
+          <p className="text-xs text-gray-500">
+            Define which student cohort can start or resume this assessment. Target a specific academic year, with optional department and section scoping.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
+                Academic Year <span className="text-kits-red">*</span>
+              </label>
+              <select
+                value={eligibleYear}
+                onChange={(e) => setEligibleYear(e.target.value as AcademicYear)}
+                required
+                className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition font-medium"
+              >
+                {ACADEMIC_YEARS.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-gray-400 mt-1">Required for publication.</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
+                Target Department
+              </label>
+              <select
+                value={eligibleDepartment}
+                onChange={(e) => {
+                  const newDept = e.target.value;
+                  setEligibleDepartment(newDept);
+                  const validSections = getSectionsForDepartment(newDept);
+                  if (eligibleSection !== ALL_SECTIONS_OPTION && !validSections.includes(eligibleSection)) {
+                    setEligibleSection(ALL_SECTIONS_OPTION);
+                  }
+                }}
+                className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+              >
+                <option value={ALL_DEPARTMENTS_OPTION}>{ALL_DEPARTMENTS_OPTION}</option>
+                {DEPARTMENTS.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-gray-400 mt-1">Defaults to all departments.</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
+                Target Section
+              </label>
+              <select
+                value={eligibleSection}
+                onChange={(e) => setEligibleSection(e.target.value)}
+                className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+              >
+                <option value={ALL_SECTIONS_OPTION}>{ALL_SECTIONS_OPTION}</option>
+                {getSectionsForDepartment(eligibleDepartment).map((sec) => (
+                  <option key={sec} value={sec}>
+                    Section {sec}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-gray-400 mt-1">Defaults to all sections.</p>
+            </div>
           </div>
         </div>
 

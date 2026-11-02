@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { LoadingState } from '../components/ui/LoadingState';
 import { ErrorState } from '../components/ui/ErrorState';
+import { EventBannerImage } from '../components/ui/EventBannerImage';
 import { NotFound } from './NotFound';
 import { 
   MapPin, 
@@ -30,7 +31,6 @@ import {
   Info,
   Clock
 } from 'lucide-react';
-import { resolveEventBannerUrl } from '../utils/imageUtils';
 
 interface PublicCoordinator {
   assignment_id: string;
@@ -217,65 +217,44 @@ export function SubEventDetails() {
       </div>
 
       {/* Hero Header & Banner */}
-      <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-sm">
-        {subEvent.banner_path && (
-          <div className="h-64 sm:h-80 w-full relative overflow-hidden bg-gray-900">
-            <img
-              src={resolveEventBannerUrl(subEvent.banner_path) || subEvent.banner_path}
-              alt={subEvent.name}
-              className={`w-full h-full object-cover ${isCompleted ? 'grayscale contrast-90' : ''}`}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
-            <div className="absolute bottom-6 left-6 sm:left-8 right-6 text-white space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white shadow">
-                  Sub-Event
-                </span>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow border ${subEvent.is_free ? 'bg-slate-800 text-white border-slate-700' : 'bg-kits-blue text-white border-blue-500'}`}>
-                  {subEvent.is_free ? 'FREE EVENT' : 'PAID EVENT'}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-white/20 text-white backdrop-blur-md">
-                  {event?.name} {category && `› ${category.name}`}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${badgeTheme.bg} ${badgeTheme.text} ${badgeTheme.border}`}
-                >
-                  {badgeTheme.indicatorDot && (
-                    <span className={`h-1.5 w-1.5 rounded-full ${badgeTheme.indicatorDot}`} />
-                  )}
-                  {badgeTheme.label}
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{subEvent.name}</h1>
+      <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-2xs">
+        {subEvent.banner_path ? (
+          <div className="w-full relative overflow-hidden bg-slate-950 flex items-center justify-center border-b border-gray-200">
+            <div className="w-full h-64 sm:h-80 md:h-96 lg:h-[400px] relative flex items-center justify-center p-2 sm:p-4">
+              <EventBannerImage
+                bannerPath={subEvent.banner_path}
+                eventName={subEvent.name}
+                priority={true}
+                className={`w-full h-full flex items-center justify-center ${isCompleted ? 'grayscale contrast-90' : ''}`}
+                imageClassName="w-full h-full object-contain object-center"
+              />
             </div>
           </div>
-        )}
+        ) : null}
 
         <div className="p-6 sm:p-8 space-y-6">
-          {!subEvent.banner_path && (
-            <div className="space-y-2 border-b border-gray-100 pb-4">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white">
-                  Sub-Event
-                </span>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${subEvent.is_free ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-blue-50 text-kits-blue border-blue-200'}`}>
-                  {subEvent.is_free ? 'FREE EVENT' : 'PAID EVENT'}
-                </span>
-                <span className="text-xs text-gray-500 font-bold">
-                  {event?.name} {category && `› ${category.name}`}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${badgeTheme.bg} ${badgeTheme.text} ${badgeTheme.border}`}
-                >
-                  {badgeTheme.indicatorDot && (
-                    <span className={`h-1.5 w-1.5 rounded-full ${badgeTheme.indicatorDot}`} />
-                  )}
-                  {badgeTheme.label}
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-gray-900">{subEvent.name}</h1>
+          <div className="space-y-3 border-b border-gray-100 pb-5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white shadow-2xs">
+                Sub-Event
+              </span>
+              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-2xs border ${subEvent.is_free ? 'bg-slate-800 text-white border-slate-700' : 'bg-kits-blue text-white border-blue-500'}`}>
+                {subEvent.is_free ? 'FREE EVENT' : 'PAID EVENT'}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-gray-100 text-gray-700 border border-gray-200">
+                {event?.name} {category && `› ${category.name}`}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${badgeTheme.bg} ${badgeTheme.text} ${badgeTheme.border}`}
+              >
+                {badgeTheme.indicatorDot && (
+                  <span className={`h-1.5 w-1.5 rounded-full ${badgeTheme.indicatorDot}`} />
+                )}
+                {badgeTheme.label}
+              </span>
             </div>
-          )}
+            <h1 className="text-2xl sm:text-4xl font-black text-gray-900 tracking-tight">{subEvent.name}</h1>
+          </div>
 
           {/* Quick Summary Pill Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-4 rounded-2xl border border-gray-200/80">

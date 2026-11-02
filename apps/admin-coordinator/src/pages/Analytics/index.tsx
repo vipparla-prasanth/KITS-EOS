@@ -945,111 +945,7 @@ export function Analytics() {
       {analyticsViewTab === 'OVERVIEW' && (
         <div className="space-y-6 sm:space-y-8">
       {/* =========================================================================
-          TOP: 6 BUSINESS KPI SUMMARY CARDS (Live Supabase Data)
-          ========================================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
-        {/* KPI 1: Total Events */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Events</span>
-            <div className="p-1.5 rounded-lg bg-red-50 text-kits-red">
-              <Calendar className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-gray-900">{kpis.totalEvents}</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              {availableSubEvents.length} Active Tracks
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 2: Total Registrations */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Registrations</span>
-            <div className="p-1.5 rounded-lg bg-blue-50 text-kits-blue">
-              <ClipboardList className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-gray-900">{kpis.totalRegistrations}</h3>
-            <p className="text-[10px] text-emerald-700 mt-0.5 font-bold">
-              Cohort Submissions
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 3: Total Participant Slots */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Participant Slots</span>
-            <div className="p-1.5 rounded-lg bg-slate-100 text-slate-700">
-              <Layers className="h-4 w-4 text-kits-blue" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-gray-900">{kpis.totalParticipants}</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              Operational entries across {availableSubEvents.length} Sub-Events
-            </p>
-            <p className="text-[10px] text-kits-blue mt-0.5 font-extrabold">
-              {kpis.uniqueParticipants} Unique Participants
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 4: Attendance Rate */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Attendance Rate</span>
-            <div className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
-              <CheckSquare className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-amber-700">{kpis.attendanceRate}%</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              {kpis.attendedCount} of {kpis.totalParticipants} Checked-in
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 5: Revenue Collected */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Revenue</span>
-            <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
-              <CreditCard className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-emerald-700">₹{kpis.revenueCollected.toLocaleString('en-IN')}</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              Verified Settlements
-            </p>
-          </div>
-        </div>
-
-        {/* KPI 6: Certificates Issued */}
-        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Certificates</span>
-            <div className="p-1.5 rounded-lg bg-blue-50 text-kits-blue">
-              <Award className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-black text-gray-900">{kpis.certificatesIssued}</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              {certBreakdown.unlocked} Unlocked Credentials
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          COMPACT CASCADING FILTER CONTROLS
+          PART D1: COMPACT CASCADING FILTER CONTROLS (At top before KPIs and charts)
           ========================================================================= */}
       <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs space-y-3">
         <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
@@ -1160,6 +1056,110 @@ export function Analytics() {
               <option value="ATTENDED">Attended Only</option>
               <option value="ABSENT">Absent Only</option>
             </select>
+          </div>
+        </div>
+      </div>
+
+      {/* =========================================================================
+          6 BUSINESS KPI SUMMARY CARDS (Calculated from active filter scope)
+          ========================================================================= */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+        {/* KPI 1: Total Events */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Events</span>
+            <div className="p-1.5 rounded-lg bg-red-50 text-kits-red">
+              <Calendar className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-gray-900">{kpis.totalEvents}</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
+              {availableSubEvents.length} Active Tracks
+            </p>
+          </div>
+        </div>
+
+        {/* KPI 2: Total Registrations */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Registrations</span>
+            <div className="p-1.5 rounded-lg bg-blue-50 text-kits-blue">
+              <ClipboardList className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-gray-900">{kpis.totalRegistrations}</h3>
+            <p className="text-[10px] text-emerald-700 mt-0.5 font-bold">
+              Cohort Submissions
+            </p>
+          </div>
+        </div>
+
+        {/* KPI 3: Total Participant Slots */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Participant Slots</span>
+            <div className="p-1.5 rounded-lg bg-slate-100 text-slate-700">
+              <Layers className="h-4 w-4 text-kits-blue" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-gray-900">{kpis.totalParticipants}</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
+              Operational entries across {availableSubEvents.length} Sub-Events
+            </p>
+            <p className="text-[10px] text-kits-blue mt-0.5 font-extrabold">
+              {kpis.uniqueParticipants} Unique Participants
+            </p>
+          </div>
+        </div>
+
+        {/* KPI 4: Attendance Rate */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Attendance Rate</span>
+            <div className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
+              <CheckSquare className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-amber-700">{kpis.attendanceRate}%</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
+              {kpis.attendedCount} of {kpis.totalParticipants} Checked-in
+            </p>
+          </div>
+        </div>
+
+        {/* KPI 5: Revenue Collected */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Revenue</span>
+            <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
+              <CreditCard className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-emerald-700">₹{kpis.revenueCollected.toLocaleString('en-IN')}</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
+              Verified Settlements
+            </p>
+          </div>
+        </div>
+
+        {/* KPI 6: Certificates Issued */}
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Certificates</span>
+            <div className="p-1.5 rounded-lg bg-blue-50 text-kits-blue">
+              <Award className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-black text-gray-900">{kpis.certificatesIssued}</h3>
+            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
+              {certBreakdown.unlocked} Unlocked Credentials
+            </p>
           </div>
         </div>
       </div>

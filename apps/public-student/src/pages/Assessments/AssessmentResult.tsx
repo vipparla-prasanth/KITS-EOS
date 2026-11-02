@@ -11,9 +11,17 @@ import {
   FileText,
   Image as ImageIcon,
   ShieldAlert,
+  Clock,
+  Trophy,
+  Medal,
+  Award,
+  Flame,
+  Search,
+  Info,
 } from 'lucide-react';
 import {
   assessmentService,
+  supabase,
   type Assessment,
   type AssessmentAttempt,
   type AssessmentQuestion,
@@ -26,6 +34,11 @@ import {
   downloadAssessmentResultAsPdf,
   downloadAssessmentResultAsImage,
 } from '../../utils/assessmentExport';
+import {
+  getPendingAnswers,
+  type LocalAnswerRecord,
+} from '../../utils/assessmentStorage';
+import { LeaderboardCelebration } from '../../components/assessments/LeaderboardCelebration';
 
 interface AssessmentResultViewProps {
   assessment: Assessment;
@@ -36,6 +49,8 @@ interface AssessmentResultViewProps {
   solutionsMap: Record<string, any>;
   profile: any;
   onRefreshLeaderboard: () => void;
+  unacknowledgedAnswers?: LocalAnswerRecord[];
+  realtimeStatus?: 'CONNECTED' | 'RECONNECTING' | 'STATIC';
 }
 
 /**
@@ -52,10 +67,23 @@ export function AssessmentResultView({
   solutionsMap,
   profile,
   onRefreshLeaderboard,
+  unacknowledgedAnswers = [],
+  realtimeStatus = 'STATIC',
 }: AssessmentResultViewProps) {
   const [activeTab, setActiveTab] = useState<'SCORE' | 'REVIEW' | 'LEADERBOARD'>('SCORE');
   const [downloadingResultPdf, setDownloadingResultPdf] = useState(false);
   const [downloadingResultPng, setDownloadingResultPng] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const isCurrentStudent = useCallback(
+    (entry: LeaderboardEntry) => {
+      if (entry.student_id && profile?.user_id && entry.student_id === profile.user_id) return true;
+      const myName = (profile?.full_name || '').trim().toLowerCase();
+      if (myName && entry.student_name && entry.student_name.trim().toLowerCase() === myName) return true;
+      return false;
+    },
+    [profile]
+  );
 
   // Calculate total possible points
   const totalPoints = useMemo(
@@ -63,7 +91,6 @@ export function AssessmentResultView({
     [questions]
   );
   const earnedScore = Number(attempt.question_score ?? attempt.score) || 0;
-  const eosPoints = Number(attempt.eos_points ?? attempt.speed_bonus_score) || 0;
   const scorePercentage = totalPoints > 0 ? (earnedScore / totalPoints) * 100 : 0;
   const isPassed = scorePercentage >= assessment.passing_percentage;
   const isTerminated =
@@ -86,11 +113,11 @@ export function AssessmentResultView({
     return { correctCount: correct, incorrectCount: incorrect, unattemptedCount: unattempted };
   }, [answers, questions.length]);
 
-  // Closing Time Check
+  // Closing Time Check - Confidentiality Guard (CLOSED, non-null end_time, current time >= end_time)
   const isClosed = useMemo(() => {
-    const now = new Date();
-    return now >= new Date(assessment.end_time) || assessment.status === 'CLOSED';
-  }, [assessment.end_time, assessment.status]);
+    if (!assessment?.end_time || assessment?.status !== 'CLOSED') return false;
+    return new Date() >= new Date(assessment.end_time);
+  }, [assessment?.end_time, assessment?.status]);
 
   // Find official rank if closed
   const officialRank = useMemo(() => {
@@ -189,6 +216,102 @@ export function AssessmentResultView({
       setDownloadingResultPng(false);
     }
   };
+
+  const myLeaderboardEntry = useMemo(() => {
+    return leaderboard.find((entry) => isCurrentStudent(entry)) || null;
+  }, [leaderboard, isCurrentStudent]);
+
+  const filteredLeaderboard = useMemo(() => {
+    if (!searchTerm.trim()) return leaderboard;
+    const term = searchTerm.toLowerCase();
+    return leaderboard.filter((entry) => entry.student_name.toLowerCase().includes(term));
+  }, [leaderboard, searchTerm]);
+
+  const remainingEntries = useMemo(() => {
+    if (isClosed && !searchTerm) {
+      return filteredLeaderboard.slice(3);
+    }
+    return filteredLeaderboard;
+  }, [filteredLeaderboard, isClosed, searchTerm]);
+
+  const top1 = leaderboard[0] || null;
+  const top2 = leaderboard[1] || null;
+  const top3 = leaderboard[2] || null;
+  const formattedDeadlineTime = useMemo(() => {
+    if (!assessment?.end_time) return 'Assessment Deadline';
+    const d = new Date(assessment.end_time);
+    return (
+      d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }) +
+      ' on ' +
+      d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+    );
+  }, [assessment?.end_time]);
+
+  // Pre-deadline Submission Waiting Screen (Delayed Answer Disclosure)
+  if (!isClosed && attempt.status === 'SUBMITTED' && !isTerminated) {
+    return (
+      <div className="min-h-screen bg-gray-50 py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-2xl mx-auto space-y-6">
+          <Link
+            to="/assessments"
+            className="inline-flex items-center text-xs font-semibold text-gray-500 hover:text-gray-800 transition"
+          >
+            <ArrowLeft className="w-4 h-4 mr-1" /> Back to Assessment Directory
+          </Link>
+
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-8 sm:p-12 text-center space-y-6">
+            <div className="w-20 h-20 bg-emerald-50 text-emerald-600 rounded-3xl flex items-center justify-center mx-auto border border-emerald-200 shadow-sm">
+              <CheckCircle2 className="w-10 h-10" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
+                Assessment Submitted Successfully
+              </h1>
+              <p className="text-xs sm:text-sm text-gray-600 max-w-md mx-auto leading-relaxed">
+                Your answers and assessment results will be available after the assessment deadline.
+                Please keep this page open. You can refresh this page after <strong>{formattedDeadlineTime}</strong> to view your results.
+              </p>
+            </div>
+
+            <div className="p-5 sm:p-6 bg-gradient-to-br from-blue-50 to-indigo-50/50 rounded-2xl border border-blue-200/80 max-w-lg mx-auto space-y-2">
+              <div className="flex items-center justify-center space-x-1.5 text-[#003366] text-xs font-bold uppercase tracking-wider">
+                <Clock className="w-4 h-4 text-blue-600" />
+                <span>Scheduled Assessment Deadline</span>
+              </div>
+              <p className="text-xl sm:text-2xl font-black text-gray-900 font-mono">
+                {formattedDeadlineTime}
+              </p>
+              <p className="text-xs text-blue-800 pt-1 leading-relaxed">
+                Answer keys, question explanations, and official rankings will be published once all candidates have concluded their sessions.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full sm:w-auto px-6 py-2.5 bg-[#003366] hover:bg-blue-900 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center justify-center space-x-2 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Page Now</span>
+              </button>
+              <Link
+                to="/assessments"
+                className="w-full sm:w-auto px-6 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition text-center"
+              >
+                Back to Assessments
+              </Link>
+            </div>
+
+            <div className="pt-4 border-t border-gray-100 text-[11px] text-gray-400 font-mono">
+              Submission ID: {attempt.id} • Submitted at: {attempt.submitted_at ? new Date(attempt.submitted_at).toLocaleTimeString() : 'Recorded'}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 py-10 px-4 sm:px-6 lg:px-8">
@@ -290,8 +413,8 @@ export function AssessmentResultView({
             </div>
           )}
 
-          {/* Large Metrics Grid */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* Large Metrics Grid (Part E: EOS Speed Points removed) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 text-center">
               <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
                 Academic Score
@@ -305,19 +428,6 @@ export function AssessmentResultView({
               </span>
             </div>
 
-            <div className="p-4 bg-amber-50/60 rounded-2xl border border-amber-200 text-center">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
-                EOS Speed Points
-              </span>
-              <div className="text-3xl font-extrabold text-amber-900 mt-1 font-mono">
-                {eosPoints}
-                <span className="text-xs font-normal text-amber-700"> pts</span>
-              </div>
-              <span className="text-[10px] text-amber-700 font-mono font-bold block mt-1">
-                Live Leaderboard Competition
-              </span>
-            </div>
-
             <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 text-center">
               <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
                 Score Percentage
@@ -325,27 +435,36 @@ export function AssessmentResultView({
               <div className="text-3xl font-extrabold text-gray-900 mt-1 font-mono">
                 {scorePercentage.toFixed(1)}%
               </div>
+              <span className="text-[10px] text-gray-500 font-mono block mt-1">
+                Required: {assessment.passing_percentage}%
+              </span>
             </div>
 
-            <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 text-center">
+            <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 text-center flex flex-col justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
                 Evaluation
               </span>
-              <div className="mt-1">
+              <div className="my-1">
                 <span
                   className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${
                     isTerminated
                       ? 'bg-red-100 text-red-800 border border-red-300'
                       : isPassed
                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : 'bg-red-100 text-red-800 border border-red-300'
+                      : 'bg-amber-100 text-amber-800 border border-amber-300'
                   }`}
                 >
-                  {isTerminated ? 'DISQUALIFIED / TERMINATED' : isPassed ? 'PASSED' : 'NOT QUALIFIED'}
+                  {isTerminated ? 'DISQUALIFIED / TERMINATED' : isPassed ? 'PASSED' : 'NOT PASSED'}
                 </span>
               </div>
-              <p className="text-[10px] text-gray-400 mt-1">
-                Passing standard: {assessment.passing_percentage}%
+              <p className="text-[11px] font-semibold leading-tight">
+                {isTerminated ? (
+                  <span className="text-red-700">Session terminated by proctor</span>
+                ) : isPassed ? (
+                  <span className="text-emerald-700">Congratulations! You've successfully cleared the assessment.</span>
+                ) : (
+                  <span className="text-amber-700">Better luck next time! Keep learning and keep improving.</span>
+                )}
               </p>
             </div>
 
@@ -392,7 +511,7 @@ export function AssessmentResultView({
                 Final Institutional Rankings & Official Awards Pending
               </h4>
               <p className="text-blue-800 leading-relaxed">
-                This examination is currently open campus-wide. Official institutional rankings, Gold/Silver/Bronze awards, and verified achievement certificates will be officially processed and published once the assessment closes on{' '}
+                This examination is currently open campus-wide. Official institutional rankings, Gold/Silver/Bronze score distinctions, and verified result transcripts will be officially processed and published once the assessment closes on{' '}
                 <strong>
                   {new Date(assessment.end_time).toLocaleString('en-IN', {
                     dateStyle: 'medium',
@@ -453,6 +572,62 @@ export function AssessmentResultView({
               <span className="italic">
                 You can download your official score report above.
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Unconfirmed Local Responses Recovery Notice */}
+        {unacknowledgedAnswers && unacknowledgedAnswers.length > 0 && (
+          <div className="rounded-3xl border border-amber-200 bg-amber-50/90 p-6 text-amber-900 shadow-2xs space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-amber-950">
+                  Notice: Unconfirmed Local Responses Excluded from Score ({unacknowledgedAnswers.length})
+                </h3>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  The official score displayed above was computed strictly from responses received and confirmed by the examination server prior to finalization. {unacknowledgedAnswers.length} answer{unacknowledgedAnswers.length > 1 ? 's' : ''} on this device could not be confirmed by the server before submission and {unacknowledgedAnswers.length > 1 ? 'were' : 'was'} not counted in your official result.
+                </p>
+                <p className="text-xs text-amber-800">
+                  Your local responses, timestamps, and revision identifiers remain safely preserved in this browser for audit and administrative review. Locally stored responses are not counted in official exam results, and no deadline extension is granted.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-amber-200">
+              <details className="text-xs text-amber-950 group">
+                <summary className="font-semibold cursor-pointer select-none hover:text-amber-900 flex items-center justify-between">
+                  <span>View unconfirmed response records for dispute reference</span>
+                  <span className="text-[10px] uppercase font-bold text-amber-800 bg-amber-200/60 px-2 py-0.5 rounded">
+                    Audit Data
+                  </span>
+                </summary>
+                <div className="mt-3 space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {unacknowledgedAnswers.map((u, idx) => {
+                    const qObj = questions.find((q) => q.id === u.questionId);
+                    const qIndex = questions.findIndex((q) => q.id === u.questionId);
+                    return (
+                      <div
+                        key={u.questionId || idx}
+                        className="flex items-center justify-between p-2.5 rounded-xl bg-white/80 border border-amber-200/80 text-[11px]"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <span className="font-bold text-gray-900">
+                            Question {qIndex >= 0 ? qIndex + 1 : idx + 1}:
+                          </span>{' '}
+                          <span className="text-gray-700 truncate inline-block max-w-[200px] sm:max-w-xs align-bottom">
+                            {qObj?.question_text || u.questionId}
+                          </span>
+                        </div>
+                        <div className="text-right text-gray-500 text-[10px] shrink-0">
+                          <div>Recorded: {new Date(u.updatedAt).toLocaleTimeString()}</div>
+                          <div className="text-amber-800 font-mono">Rev #{u.revision}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </details>
             </div>
           </div>
         )}
@@ -724,51 +899,345 @@ export function AssessmentResultView({
 
         {/* Tab 3: Leaderboard */}
         {activeTab === 'LEADERBOARD' && (
-          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-6 space-y-4">
-            <div className="flex justify-between items-center">
-              <div>
-                <h3 className="text-base font-bold text-gray-900">Assessment Leaderboard</h3>
-                <p className="text-xs text-gray-500">
-                  Official student scores and rankings for this assessment.
-                </p>
+          <div className="space-y-6 relative">
+            <LeaderboardCelebration
+              assessmentId={assessment?.id || attempt.assessment_id}
+              isRevealed={isClosed && leaderboard.length > 0}
+            />
+            {/* Header Card */}
+            <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <h3 className="text-lg font-extrabold text-gray-900 tracking-tight">
+                      {isClosed ? 'Official Final Rankings' : 'Live Assessment Leaderboard'}
+                    </h3>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center ${
+                        isClosed
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {isClosed ? 'Finalized Snapshot' : 'Provisional Live'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {isClosed
+                      ? 'The examination has concluded. Rankings and podium positions are authoritative and immutable.'
+                      : 'Real-time candidate standings. Rankings recalculate automatically as peer responses are evaluated.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  {/* Realtime Status Indicator */}
+                  {!isClosed && (
+                    <span
+                      className={`inline-flex items-center text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                        realtimeStatus === 'CONNECTED'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : realtimeStatus === 'RECONNECTING'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-gray-50 text-gray-600 border-gray-200'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full mr-1.5 ${
+                          realtimeStatus === 'CONNECTED'
+                            ? 'bg-emerald-500 animate-pulse'
+                            : realtimeStatus === 'RECONNECTING'
+                            ? 'bg-amber-500 animate-ping'
+                            : 'bg-gray-400'
+                        }`}
+                      />
+                      {realtimeStatus === 'CONNECTED'
+                        ? 'Live Connected'
+                        : realtimeStatus === 'RECONNECTING'
+                        ? 'Reconnecting...'
+                        : 'Static'}
+                    </span>
+                  )}
+
+                  <button
+                    onClick={onRefreshLeaderboard}
+                    className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl border border-gray-200 transition cursor-pointer"
+                    title="Refresh rankings"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <button
-                onClick={onRefreshLeaderboard}
-                className="p-2 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
-                title="Refresh"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
+
+              {/* Current Student's Personal Ranking Card */}
+              {myLeaderboardEntry && (
+                <div className="p-4 bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-blue-50/80 border border-blue-200 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div className="flex items-center space-x-3">
+                    <div className="w-10 h-10 rounded-xl bg-kits-blue text-white font-black text-sm flex items-center justify-center shadow-xs">
+                      #{myLeaderboardEntry.rank}
+                    </div>
+                    <div>
+                      <div className="flex items-center space-x-1.5">
+                        <span className="text-xs font-bold text-gray-900">{profile?.full_name || 'Your Standing'}</span>
+                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-kits-blue text-white uppercase">You</span>
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        {isClosed ? 'Official Final Placement' : 'Current Provisional Position'} among {leaderboard.length} candidates
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-4 text-xs">
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase font-bold">Total Marks</span>
+                      <strong className="font-mono text-gray-900 text-sm font-bold">{earnedScore} pts</strong>
+                    </div>
+                    <div className="h-6 w-px bg-blue-200" />
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase font-bold">Strikes</span>
+                      <strong className="font-mono text-gray-900 text-sm font-bold">{attempt.strike_count || 0}</strong>
+                    </div>
+                    <div className="h-6 w-px bg-blue-200" />
+                    <div>
+                      <span className="text-gray-400 block text-[10px] uppercase font-bold">Status</span>
+                      <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${isPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-700'}`}>
+                        {isPassed ? 'Passed' : 'Attempted'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Search filter if there are multiple entries */}
+              {leaderboard.length > 5 && (
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-3 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Search candidate name..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-blue/20 focus:border-kits-blue"
+                  />
+                </div>
+              )}
             </div>
 
+            {/* Empty State */}
             {leaderboard.length === 0 ? (
-              <div className="py-12 text-center text-xs text-gray-400">
-                No submissions recorded yet for this leaderboard.
+              <div className="bg-white rounded-3xl border border-gray-200/90 p-12 text-center text-xs text-gray-400 shadow-sm">
+                <Trophy className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                No candidate submissions recorded yet for this examination.
               </div>
             ) : (
-              <div className="divide-y divide-gray-100">
-                {leaderboard.map((entry) => (
-                  <div key={entry.rank} className="py-3 flex items-center justify-between">
-                    <div className="flex items-center space-x-3">
-                      <span
-                        className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs ${
-                          entry.rank === 1
-                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                            : entry.rank === 2
-                            ? 'bg-gray-100 text-gray-700 border border-gray-300'
-                            : entry.rank === 3
-                            ? 'bg-orange-100 text-orange-800 border border-orange-300'
-                            : 'text-gray-400'
+              <>
+                {/* Top 3 Final Podium (Shown when examination is closed and no search filter) */}
+                {isClosed && !searchTerm && top1 && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-6 pb-2 items-end">
+                      {/* Rank 2 (Silver) */}
+                      {top2 ? (
+                        <div
+                          className={`podium-reveal-2 bg-gradient-to-b from-slate-50 to-slate-100 rounded-3xl p-6 border-2 border-slate-300 shadow-md text-center flex flex-col items-center relative order-2 md:order-1 transition ${
+                            isCurrentStudent(top2) ? 'ring-4 ring-kits-blue/40 border-kits-blue' : ''
+                          }`}
+                        >
+                          <div className="w-14 h-14 rounded-full bg-slate-200 text-slate-700 font-black text-lg flex items-center justify-center border-3 border-slate-300 shadow-sm mb-2.5">
+                            <Medal className="h-7 w-7 text-slate-600" />
+                          </div>
+                          <div className="flex items-center gap-1.5 mb-2 flex-wrap justify-center">
+                            <span className="px-3 py-0.5 bg-slate-200 text-slate-800 rounded-full text-[11px] font-black uppercase tracking-wider">
+                              Rank #2 • Silver
+                            </span>
+                            {(top2 as any).is_tied && (
+                              <span className="px-2 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded-full text-[10px] font-black uppercase tracking-wider">
+                                Tied Rank
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-base font-extrabold text-gray-900 truncate max-w-full flex items-center gap-1.5 justify-center">
+                            <span>{top2.student_name}</span>
+                            {isCurrentStudent(top2) && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-kits-blue text-white shadow-2xs">
+                                You
+                              </span>
+                            )}
+                          </h4>
+                          <p className="text-2xl font-black text-slate-800 mt-2 font-mono">
+                            {top2.score ?? top2.question_score ?? 0}{' '}
+                            <span className="text-xs font-bold text-gray-500">MARKS</span>
+                          </p>
+                          <span className="text-[10px] font-mono text-gray-500 mt-1">
+                            {top2.strike_count != null ? (top2.strike_count === 0 ? '0 strikes' : `${top2.strike_count} strike${top2.strike_count > 1 ? 's' : ''}`) : ''}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="order-2 md:order-1" />
+                      )}
+
+                      {/* Rank 1 (Gold Champion) */}
+                      <div
+                        className={`podium-reveal-1 bg-gradient-to-b from-amber-50 via-yellow-50 to-amber-100 rounded-3xl p-7 border-2 border-amber-400 shadow-xl text-center flex flex-col items-center relative order-1 md:order-2 transform md:-translate-y-3 transition ${
+                          isCurrentStudent(top1) ? 'ring-4 ring-kits-blue/40 border-kits-blue' : ''
                         }`}
                       >
-                        {entry.rank}
-                      </span>
-                      <span className="text-sm font-semibold text-gray-800">{entry.student_name}</span>
+                        <div className="absolute -top-4 left-1/2 -translate-x-1/2 p-2 bg-amber-400 text-amber-950 rounded-full shadow-md">
+                          <Flame className="h-5 w-5" />
+                        </div>
+                        <div className="w-18 h-18 rounded-full bg-amber-400/20 text-amber-600 font-black text-2xl flex items-center justify-center border-4 border-amber-400 shadow-md mb-2.5 mt-1">
+                          <Trophy className="h-9 w-9 text-amber-600" />
+                        </div>
+                        <div className="flex items-center gap-1.5 mb-2 flex-wrap justify-center">
+                          <span className="px-3.5 py-1 bg-amber-400 text-amber-950 rounded-full text-xs font-black uppercase tracking-wider shadow-xs">
+                            Champion • Rank #1
+                          </span>
+                          {(top1 as any).is_tied && (
+                            <span className="px-2 py-0.5 bg-amber-200 border border-amber-400 text-amber-950 rounded-full text-[10px] font-black uppercase tracking-wider">
+                              Tied Rank
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-lg font-extrabold text-gray-900 truncate max-w-full flex items-center gap-1.5 justify-center">
+                          <span>{top1.student_name}</span>
+                          {isCurrentStudent(top1) && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-kits-blue text-white shadow-2xs">
+                              You
+                            </span>
+                          )}
+                        </h4>
+                        <p className="text-3xl font-black text-amber-700 mt-2 font-mono">
+                          {top1.score ?? top1.question_score ?? 0}{' '}
+                          <span className="text-sm font-bold text-amber-900/70">MARKS</span>
+                        </p>
+                        <span className="text-[10px] font-mono text-gray-600 mt-1">
+                          {top1.strike_count != null ? (top1.strike_count === 0 ? '0 strikes' : `${top1.strike_count} strike${top1.strike_count > 1 ? 's' : ''}`) : ''}
+                        </span>
+                      </div>
+
+                      {/* Rank 3 (Bronze) */}
+                      {top3 ? (
+                        <div
+                          className={`podium-reveal-3 bg-gradient-to-b from-orange-50 to-amber-50 rounded-3xl p-6 border-2 border-amber-300 shadow-md text-center flex flex-col items-center relative order-3 transition ${
+                            isCurrentStudent(top3) ? 'ring-4 ring-kits-blue/40 border-kits-blue' : ''
+                          }`}
+                        >
+                          <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-800 font-black text-lg flex items-center justify-center border-3 border-amber-300 shadow-sm mb-2.5">
+                            <Award className="h-7 w-7 text-amber-700" />
+                          </div>
+                          <div className="flex items-center gap-1.5 mb-2 flex-wrap justify-center">
+                            <span className="px-3 py-0.5 bg-amber-200 text-amber-900 rounded-full text-[11px] font-black uppercase tracking-wider">
+                              Rank #3 • Bronze
+                            </span>
+                            {(top3 as any).is_tied && (
+                              <span className="px-2 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded-full text-[10px] font-black uppercase tracking-wider">
+                                Tied Rank
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-base font-extrabold text-gray-900 truncate max-w-full flex items-center gap-1.5 justify-center">
+                            <span>{top3.student_name}</span>
+                            {isCurrentStudent(top3) && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-kits-blue text-white shadow-2xs">
+                                You
+                              </span>
+                            )}
+                          </h4>
+                          <p className="text-2xl font-black text-amber-800 mt-2 font-mono">
+                            {top3.score ?? top3.question_score ?? 0}{' '}
+                            <span className="text-xs font-bold text-gray-500">MARKS</span>
+                          </p>
+                          <span className="text-[10px] font-mono text-gray-500 mt-1">
+                            {top3.strike_count != null ? (top3.strike_count === 0 ? '0 strikes' : `${top3.strike_count} strike${top3.strike_count > 1 ? 's' : ''}`) : ''}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="order-3" />
+                      )}
                     </div>
-                    <span className="text-sm font-bold text-gray-900 font-mono">{entry.score} pts</span>
+
+                    {/* Tie-Breaker Policy Callout */}
+                    <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs text-gray-600 flex items-start space-x-2.5">
+                      <Info className="w-4 h-4 text-gray-500 flex-shrink-0 mt-0.5" />
+                      <div className="text-[11px] leading-relaxed">
+                        <strong className="text-gray-900 font-bold">Standard Competition Ranking Rule:</strong>{' '}
+                        Student ranking is determined exclusively by Total Score (marks). Candidates with identical marks share the same rank (e.g. 1, 2, 2, 4), and ties are never broken by completion time.
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
+                )}
+
+                {/* Complete Rankings List / 4th Place Onward */}
+                <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-6 space-y-3">
+                  <div className="flex justify-between items-center pb-3 border-b border-gray-100">
+                    <h4 className="text-sm font-bold text-gray-900">
+                      {isClosed && !searchTerm ? 'Remaining Standings (Rank #4 Onward)' : 'Candidate Rankings'}
+                    </h4>
+                    <span className="text-xs text-gray-400">
+                      Showing {remainingEntries.length} candidate{remainingEntries.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+
+                  {remainingEntries.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-gray-400">
+                      {searchTerm ? 'No candidates match your search.' : 'All ranked candidates are displayed on the Top 3 Podium above.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-100">
+                      {remainingEntries.map((entry) => {
+                        const isMe = isCurrentStudent(entry);
+                        return (
+                          <div
+                            key={`${entry.rank}-${entry.student_name}`}
+                            className={`py-3 px-3 rounded-xl flex items-center justify-between transition ${
+                              isMe ? 'bg-blue-50/80 border border-blue-200 font-bold shadow-2xs' : 'hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="flex items-center space-x-3">
+                              <span
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs ${
+                                  entry.rank === 1
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : entry.rank === 2
+                                    ? 'bg-slate-100 text-slate-700 border border-slate-300'
+                                    : entry.rank === 3
+                                    ? 'bg-orange-100 text-orange-800 border border-orange-300'
+                                    : isMe
+                                    ? 'bg-kits-blue text-white'
+                                    : 'bg-gray-100 text-gray-600'
+                                }`}
+                              >
+                                {entry.rank}
+                              </span>
+                              <div>
+                                <div className="flex items-center space-x-1.5">
+                                  <span className={`text-sm ${isMe ? 'text-kits-blue font-extrabold' : 'text-gray-900 font-semibold'}`}>
+                                    {entry.student_name}
+                                  </span>
+                                  {(entry as any).is_tied && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300 uppercase tracking-wider">
+                                      Tied
+                                    </span>
+                                  )}
+                                  {isMe && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-kits-blue text-white uppercase">
+                                      You
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-gray-400 flex items-center space-x-2">
+                                  <span>{entry.strike_count || 0} strikes</span>
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-sm font-bold font-mono text-gray-900">
+                              {entry.score ?? entry.question_score ?? 0} pts
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
         )}
@@ -793,78 +1262,266 @@ export function AssessmentResult() {
   const [answers, setAnswers] = useState<AssessmentAttemptAnswer[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [solutionsMap, setSolutionsMap] = useState<Record<string, any>>({});
+  const [unacknowledgedAnswers, setUnacknowledgedAnswers] = useState<LocalAnswerRecord[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isFinalizingPending, setIsFinalizingPending] = useState(false);
+  const [isVerifyingStatus, setIsVerifyingStatus] = useState(false);
+  const [realtimeStatus, setRealtimeStatus] = useState<'CONNECTED' | 'RECONNECTING' | 'STATIC'>('STATIC');
 
-  useEffect(() => {
-    async function loadResultData() {
-      if (!assessmentId) return;
-      setLoading(true);
-      setError(null);
-      try {
-        const [asmRes, attRes] = await Promise.all([
-          assessmentService.getStudentAssessmentById(assessmentId),
-          assessmentService.getMyAttempt(assessmentId),
-        ]);
+  const loadResultData = useCallback(async () => {
+    if (!assessmentId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [asmRes, attRes] = await Promise.all([
+        assessmentService.getStudentAssessmentById(assessmentId),
+        assessmentService.getMyAttempt(assessmentId),
+      ]);
 
-        if (asmRes.error || !asmRes.data) throw asmRes.error || new Error('Assessment not found');
-        if (!attRes.data) throw new Error('Attempt record not found.');
+      if (asmRes.error || !asmRes.data) throw asmRes.error || new Error('Assessment not found');
+      if (!attRes.data) throw new Error('Attempt record not found.');
 
-        // If the candidate's attempt is still in progress, redirect to the active examination cockpit
-        if (attRes.data.status === 'IN_PROGRESS') {
-          navigate(`/assessments/${assessmentId}/attempt`, { replace: true });
+      // Check if attempt is still in progress
+      if (attRes.data.status === 'IN_PROGRESS') {
+        const isDeadlinePassed =
+          new Date() >= new Date(attRes.data.deadline) ||
+          Boolean(asmRes.data.end_time && new Date() >= new Date(asmRes.data.end_time));
+
+        if (isDeadlinePassed) {
+          // Deadline elapsed: do NOT redirect back to /attempt (strictly prevents infinite redirect loop)
+          setAssessment(asmRes.data);
+          setAttempt(attRes.data);
+          setIsFinalizingPending(true);
+          setLoading(false);
           return;
         }
 
-        // Pass attempt ID to preserve stable candidate question order
-        const qRes = await assessmentService.getCandidateQuestions(assessmentId, attRes.data.id);
-
-        setAssessment(asmRes.data);
-        setAttempt(attRes.data);
-        setQuestions(qRes.data || []);
-
-        // Load saved answers
-        const ansRes = await assessmentService.getSavedAnswers(attRes.data.id);
-        if (ansRes.data) {
-          setAnswers(ansRes.data);
-        }
-
-        // Check if assessment is closed to fetch solutions & certificates
-        const isClosedNow =
-          new Date() >= new Date(asmRes.data.end_time) || asmRes.data.status === 'CLOSED';
-        if (isClosedNow) {
-          try {
-            const solRes = await assessmentService.getClosedAssessmentSolutions(assessmentId);
-
-            if (solRes.data) {
-              const sMap: Record<string, any> = {};
-              solRes.data.forEach((s: any) => {
-                sMap[s.question_id] = s;
-              });
-              setSolutionsMap(sMap);
-            }
-          } catch (e) {
-            console.error('Failed to load closed solutions:', e);
-          }
-        }
-
-        // Pre-load leaderboard
-        const leadRes = await assessmentService.getAssessmentLeaderboard(assessmentId);
-        if (leadRes.data) {
-          setLeaderboard(leadRes.data);
-        }
-      } catch (err: any) {
-        console.error('Failed to load assessment results:', err);
-        setError(err.message || 'Unable to load examination results.');
-      } finally {
-        setLoading(false);
+        // Active ongoing attempt: return to the active examination cockpit
+        navigate(`/assessments/${assessmentId}/attempt`, { replace: true });
+        return;
       }
+
+      // Finalized attempt: clear any pending state
+      setIsFinalizingPending(false);
+
+      // Pass attempt ID to preserve stable candidate question order
+      const qRes = await assessmentService.getCandidateQuestions(assessmentId, attRes.data.id);
+
+      setAssessment(asmRes.data);
+      setAttempt(attRes.data);
+      setQuestions(qRes.data || []);
+
+      // Load saved answers
+      const ansRes = await assessmentService.getSavedAnswers(attRes.data.id);
+      if (ansRes.data) {
+        setAnswers(ansRes.data);
+      }
+
+      // Check for locally preserved, unacknowledged answers
+      try {
+        const unack = await getPendingAnswers(attRes.data.id);
+        setUnacknowledgedAnswers(unack);
+      } catch (e) {
+        console.warn('[AssessmentResult] Failed to inspect local answers:', e);
+      }
+
+      // Check if assessment is strictly closed to fetch solutions
+      const isClosedNow =
+        asmRes.data.status === 'CLOSED' &&
+        !!asmRes.data.end_time &&
+        new Date() >= new Date(asmRes.data.end_time);
+      if (isClosedNow) {
+        try {
+          const solRes = await assessmentService.getClosedAssessmentSolutions(assessmentId);
+
+          if (solRes.data) {
+            const sMap: Record<string, any> = {};
+            solRes.data.forEach((s: any) => {
+              sMap[s.question_id] = s;
+            });
+            setSolutionsMap(sMap);
+          }
+        } catch (e) {
+          console.error('Failed to load closed solutions:', e);
+        }
+      }
+
+      // Pre-load leaderboard
+      const leadRes = await assessmentService.getAssessmentLeaderboard(assessmentId);
+      if (leadRes.data) {
+        setLeaderboard(leadRes.data);
+      }
+    } catch (err: any) {
+      console.error('Failed to load assessment results:', err);
+      setError(err.message || 'Unable to load examination results.');
+    } finally {
+      setLoading(false);
     }
-    loadResultData();
   }, [assessmentId, navigate]);
 
+  useEffect(() => {
+    loadResultData();
+  }, [loadResultData]);
 
+  // Supabase Realtime Subscription for Live Leaderboard Events & Assessment Closure
+  useEffect(() => {
+    if (!assessmentId) return;
+
+    let active = true;
+    let retryTimer: any = null;
+    let refreshDebounceTimer: any = null;
+    let isFetchingLeaderboard = false;
+    let pendingRefreshAfterInFlight = false;
+
+    const debouncedRefreshLeaderboard = () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+
+      // Trailing debounce with 2500ms window + randomized jitter (0 to 1000ms) to desynchronize fan-out
+      const jitterMs = Math.floor(Math.random() * 1000);
+      refreshDebounceTimer = setTimeout(async () => {
+        if (!active) return;
+        if (isFetchingLeaderboard) {
+          pendingRefreshAfterInFlight = true;
+          return;
+        }
+
+        isFetchingLeaderboard = true;
+        try {
+          const leadRes = await assessmentService.getAssessmentLeaderboard(assessmentId);
+          if (active && leadRes.data) {
+            setLeaderboard(leadRes.data);
+          }
+        } catch (err) {
+          console.warn('[AssessmentResult] Realtime leaderboard refresh notice:', err);
+        } finally {
+          isFetchingLeaderboard = false;
+          if (pendingRefreshAfterInFlight && active) {
+            pendingRefreshAfterInFlight = false;
+            debouncedRefreshLeaderboard();
+          }
+        }
+      }, 2500 + jitterMs);
+    };
+
+    const setupSubscription = () => {
+      const channelName = `assessment-result-live:${assessmentId}`;
+      const channel = supabase
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'assessment_leaderboard_events',
+            filter: `assessment_id=eq.${assessmentId}`,
+          },
+          () => {
+            if (!active) return;
+            debouncedRefreshLeaderboard();
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'assessments',
+            filter: `id=eq.${assessmentId}`,
+          },
+          async (payload) => {
+            if (payload.new) {
+              setAssessment((prev) => (prev ? { ...prev, ...payload.new } : (payload.new as Assessment)));
+              const isClosedPayload =
+                payload.new.status === 'CLOSED' &&
+                !!payload.new.end_time &&
+                new Date() >= new Date(payload.new.end_time);
+              if (isClosedPayload) {
+                try {
+                  const [solRes, leadRes] = await Promise.all([
+                    assessmentService.getClosedAssessmentSolutions(assessmentId),
+                    assessmentService.getAssessmentLeaderboard(assessmentId),
+                  ]);
+                if (active && solRes.data) {
+                  const sMap: Record<string, any> = {};
+                  solRes.data.forEach((s: any) => {
+                    sMap[s.question_id] = s;
+                  });
+                  setSolutionsMap(sMap);
+                }
+                if (active && leadRes.data) {
+                  setLeaderboard(leadRes.data);
+                }
+              } catch (err) {
+                console.warn('[AssessmentResult] Realtime closure resolution notice:', err);
+              }
+            }
+          }
+        }
+      )
+        .subscribe((status) => {
+          if (!active) return;
+          if (status === 'SUBSCRIBED') {
+            setRealtimeStatus('CONNECTED');
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            setRealtimeStatus('RECONNECTING');
+            retryTimer = setTimeout(() => {
+              if (active) {
+                supabase.removeChannel(channel);
+                setupSubscription();
+              }
+            }, 3000);
+          } else if (status === 'CLOSED') {
+            setRealtimeStatus('STATIC');
+          }
+        });
+
+      return channel;
+    };
+
+    const channel = setupSubscription();
+
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [assessmentId]);
+
+  // Periodic status polling when attempt is pending finalization after deadline
+  useEffect(() => {
+    if (!isFinalizingPending || !assessmentId) return;
+    const interval = setInterval(async () => {
+      try {
+        const attRes = await assessmentService.getMyAttempt(assessmentId);
+        if (attRes.data && attRes.data.status !== 'IN_PROGRESS') {
+          clearInterval(interval);
+          await loadResultData();
+        }
+      } catch (err) {
+        console.warn('[AssessmentResult] Status polling check notice:', err);
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [isFinalizingPending, assessmentId, loadResultData]);
+
+  const handleManualCheckFinalization = async () => {
+    if (!assessmentId) return;
+    setIsVerifyingStatus(true);
+    try {
+      const attRes = await assessmentService.getMyAttempt(assessmentId);
+      if (attRes.data && attRes.data.status !== 'IN_PROGRESS') {
+        await loadResultData();
+      }
+    } catch (err) {
+      console.warn('[AssessmentResult] Manual verification notice:', err);
+    } finally {
+      setIsVerifyingStatus(false);
+    }
+  };
 
   const handleRefreshLeaderboard = useCallback(async () => {
     if (!assessmentId) return;
@@ -877,6 +1534,45 @@ export function AssessmentResult() {
       console.error('Failed to refresh leaderboard:', err);
     }
   }, [assessmentId]);
+
+  // Pending Server Finalization State (Strict loop protection)
+  if (isFinalizingPending) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
+        <div className="bg-white rounded-3xl border border-gray-200/90 shadow-lg p-8 max-w-md w-full text-center space-y-5">
+          <div className="w-16 h-16 rounded-full bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
+            <Clock className="w-8 h-8 animate-pulse text-blue-600" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-extrabold text-gray-900">Finalizing Examination Results</h2>
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Your assessment session deadline has elapsed. The server is currently verifying and scoring your responses under high campus traffic.
+            </p>
+          </div>
+          <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-2xl text-[11px] text-blue-800">
+            Please keep this page open. Your results will automatically appear as soon as server-side processing completes.
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button
+              type="button"
+              onClick={handleManualCheckFinalization}
+              disabled={isVerifyingStatus}
+              className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
+            >
+              {isVerifyingStatus ? 'Checking Status...' : 'Check Status Now'}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(`/assessments/${assessmentId}/attempt`)}
+              className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition cursor-pointer"
+            >
+              Return to Cockpit
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Loading State
   if (loading) {
@@ -917,6 +1613,8 @@ export function AssessmentResult() {
       solutionsMap={solutionsMap}
       profile={profile}
       onRefreshLeaderboard={handleRefreshLeaderboard}
+      unacknowledgedAnswers={unacknowledgedAnswers}
+      realtimeStatus={realtimeStatus}
     />
   );
 }

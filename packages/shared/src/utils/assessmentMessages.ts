@@ -280,13 +280,13 @@ export const ASSESSMENT_MESSAGES: AssessmentMessage[] = [
     id: 'res-2',
     trigger: 'RESULT_QUALIFYING_PASS',
     category: 'MOTIVATIONAL',
-    text: 'Congratulations! You met the institutional passing threshold.',
+    text: "Congratulations! You've successfully cleared the assessment.",
   },
   {
     id: 'res-3',
     trigger: 'RESULT_ENCOURAGEMENT',
     category: 'MOTIVATIONAL',
-    text: 'Every examination is an opportunity to learn and grow. Great effort today!',
+    text: 'Better luck next time! Keep learning and keep improving.',
   },
   {
     id: 'res-4',

@@ -13,16 +13,39 @@ import {
   Minimize2,
   Sparkles,
   X,
+  Star,
 } from 'lucide-react';
 import {
   assessmentService,
-  getRotatingAssessmentMessage,
   type Assessment,
   type AssessmentQuestion,
   type AssessmentAttempt,
   type AssessmentAttemptAnswer,
 } from '@kits-eos/shared';
 import { playRegistrationSuccessSound } from '../../utils/registrationSound';
+import {
+  saveLocalAnswer,
+  getLocalAnswers,
+  getPendingAnswers,
+  markAnswerSynced,
+  markAnswerSyncError,
+  clearAttemptLocalAnswers,
+  getOrCreateSubmissionIdempotencyKey,
+  clearSubmissionIdempotencyKey,
+  getNextRevision,
+  type LocalAnswerRecord,
+} from '../../utils/assessmentStorage';
+
+const LOCAL_MOTIVATIONAL_QUOTES = [
+  "Focus on the logic, you're doing great!",
+  "One question at a time. Steady progress!",
+  "Keep your composure, every mark counts!",
+  "Trust your preparation and instincts!",
+  "Stay calm, think clearly, and keep going!",
+  "Even complex systems compile one line at a time.",
+  "Quality thinking beats hasty guessing.",
+  "You've got this! Stay focused on this problem."
+];
 
 export function AssessmentAttempt() {
   const { assessmentId } = useParams<{ assessmentId: string }>();
@@ -44,12 +67,31 @@ export function AssessmentAttempt() {
   // Autosave Status: 'IDLE' | 'SAVING' | 'SAVED' | 'ERROR'
   const [saveStatus, setSaveStatus] = useState<'IDLE' | 'SAVING' | 'SAVED' | 'ERROR'>('SAVED');
 
-  // Kahoot-style non-revealing reaction on answer selection
-  const [answerReaction, setAnswerReaction] = useState<string | null>(null);
-  const reactionTimeoutRef = useRef<any>(null);
+  // Submission Lifecycle State Machine:
+  // 'READY' -> 'SUBMITTING' -> 'VERIFYING' -> 'RETRY_PENDING' -> 'SAVED' -> 'FAILED_RECOVERABLE'
+  const [submissionPhase, setSubmissionPhase] = useState<
+    'READY' | 'SUBMITTING' | 'VERIFYING' | 'RETRY_PENDING' | 'SAVED' | 'FAILED_RECOVERABLE'
+  >('READY');
+  const [submissionErrorMessage, setSubmissionErrorMessage] = useState<string | null>(null);
+  const isSubmittingProcessRef = useRef(false);
+  const autoSubmitTriggeredRef = useRef(false);
+  const pendingDebounceTimersRef = useRef<Record<string, any>>({});
+  const revisionMapRef = useRef<Record<string, number>>({});
 
-  // Authoritative Countdown Clock
+  // Part H: Non-blocking motivational quote toast near bottom-right
+  const [activeQuote, setActiveQuote] = useState<string | null>(null);
+  const lastQuoteTimeRef = useRef<number>(0);
+  const quoteTimeoutRef = useRef<any>(null);
+
+  // Single Authoritative Overall Assessment Countdown Timer
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+
+  // Part K: Optional Post-Submission Feedback State
+  const [showFeedbackModal, setShowFeedbackModal] = useState<boolean>(false);
+  const [feedbackRating, setFeedbackRating] = useState<number>(5);
+  const [feedbackText, setFeedbackText] = useState<string>('');
+  const [submittingFeedback, setSubmittingFeedback] = useState<boolean>(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   // Proctoring Violations / Strikes
   const [strikeCount, setStrikeCount] = useState(0);
@@ -191,23 +233,126 @@ export function AssessmentAttempt() {
         setStrikeCount(attRes.data.strike_count || 0);
         setQuestions(qRes.data || []);
 
-        // Load pre-existing saved answers if resuming
-        const savedRes = await assessmentService.getSavedAnswers(attRes.data.id);
+        const activeAttemptId = attRes.data.id;
+
+        // Load pre-existing saved answers from server
+        const savedRes = await assessmentService.getSavedAnswers(activeAttemptId);
+        const map: Record<string, { selectedOptionId?: string | null; selectedBoolean?: boolean | null }> = {};
         if (savedRes.data) {
-          const map: Record<string, { selectedOptionId?: string | null; selectedBoolean?: boolean | null }> = {};
           savedRes.data.forEach((ans: AssessmentAttemptAnswer) => {
             map[ans.question_id] = {
               selectedOptionId: ans.selected_option_id,
               selectedBoolean: ans.selected_boolean,
             };
+            // Seed revision map from server-persisted revision (fallback to 0 if null/legacy)
+            const serverRev = ans.client_revision != null ? Number(ans.client_revision) : 0;
+            revisionMapRef.current[ans.question_id] = Math.max(
+              revisionMapRef.current[ans.question_id] || 0,
+              serverRev
+            );
           });
+        }
+
+        // Recover any local answers from IndexedDB/localStorage that may be newer or un-synced
+        try {
+          const localAnswers = await getLocalAnswers(activeAttemptId);
+          const unacknowledged: LocalAnswerRecord[] = [];
+
+          localAnswers.forEach((loc) => {
+            const currentHighest = revisionMapRef.current[loc.questionId] || 0;
+            if (loc.revision >= currentHighest) {
+              revisionMapRef.current[loc.questionId] = loc.revision;
+
+              if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR') {
+                // Local pending answer takes precedence over server snapshot
+                map[loc.questionId] = {
+                  selectedOptionId: loc.selectedOptionId,
+                  selectedBoolean: loc.selectedBoolean,
+                };
+                unacknowledged.push(loc);
+              } else if (!map[loc.questionId]) {
+                map[loc.questionId] = {
+                  selectedOptionId: loc.selectedOptionId,
+                  selectedBoolean: loc.selectedBoolean,
+                };
+              }
+            } else {
+              // Local draft is older than the server's confirmed revision.
+              // Do NOT overwrite the newer server answer in map!
+              if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR') {
+                markAnswerSynced(activeAttemptId, loc.questionId, loc.revision).catch(() => {});
+              }
+            }
+          });
+
+          setAnswersMap(map);
+
+          // Automatically sync recovered pending answers in the background
+          if (unacknowledged.length > 0) {
+            setSaveStatus('SAVING');
+            Promise.allSettled(
+              unacknowledged.map((item) =>
+                assessmentService
+                  .autosaveAnswer(
+                    activeAttemptId,
+                    item.questionId,
+                    item.selectedOptionId,
+                    item.selectedBoolean,
+                    item.revision
+                  )
+                  .then(async ({ data: syncData, error: syncErr }) => {
+                    if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
+                      await markAnswerSynced(activeAttemptId, item.questionId, item.revision);
+                    } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
+                      await markAnswerSyncError(
+                        activeAttemptId,
+                        item.questionId,
+                        item.revision,
+                        'Deadline elapsed'
+                      );
+                    } else if (syncData?.stale_rejected) {
+                      if (syncData.current_revision) {
+                        revisionMapRef.current[item.questionId] = Math.max(
+                          revisionMapRef.current[item.questionId] || 0,
+                          Number(syncData.current_revision)
+                        );
+                      }
+                      await markAnswerSyncError(
+                        activeAttemptId,
+                        item.questionId,
+                        item.revision,
+                        'Server has a newer revision (stale write rejected)'
+                      );
+                    } else {
+                      await markAnswerSyncError(
+                        activeAttemptId,
+                        item.questionId,
+                        item.revision,
+                        syncErr?.message || syncData?.message || 'Sync error'
+                      );
+                    }
+                  })
+              )
+            ).then(async () => {
+              const remaining = await getPendingAnswers(activeAttemptId);
+              setSaveStatus(remaining.length === 0 ? 'SAVED' : 'ERROR');
+            });
+          }
+        } catch (storageErr) {
+          console.warn('[AssessmentAttempt] Local answer recovery notice:', storageErr);
           setAnswersMap(map);
         }
 
-        // Initialize deadline timer
+        // Initialize authoritative deadline timer
         const deadlineDate = new Date(attRes.data.deadline);
         const diffMs = deadlineDate.getTime() - Date.now();
         setRemainingSeconds(Math.max(0, Math.floor(diffMs / 1000)));
+
+        // Initialize active question position (default to first unattempted question or Question 1)
+        if (qRes.data && qRes.data.length > 0) {
+          const firstUnattempted = qRes.data.findIndex((q: any) => !map[q.id]);
+          setCurrentIndex(firstUnattempted !== -1 ? firstUnattempted : 0);
+        }
       } catch (err: any) {
         console.error('Failed to initialize assessment session:', err);
         setError(err.message || 'Unable to load examination session.');
@@ -218,7 +363,219 @@ export function AssessmentAttempt() {
     loadSession();
   }, [assessmentId, navigate]);
 
-  // Countdown Interval
+  // Flush any in-flight or pending local answers prior to submission
+  // Returns true only when all pending answers are acknowledged by the server.
+  const flushPendingAnswers = async (attemptId: string): Promise<boolean> => {
+    // Clear in-flight debounce timers
+    Object.keys(pendingDebounceTimersRef.current).forEach((qid) => {
+      clearTimeout(pendingDebounceTimersRef.current[qid]);
+      delete pendingDebounceTimersRef.current[qid];
+    });
+
+    try {
+      const pending = await getPendingAnswers(attemptId);
+      if (pending.length === 0) {
+        return true;
+      }
+
+      await Promise.allSettled(
+        pending.map((p) =>
+          assessmentService
+            .autosaveAnswer(
+              attemptId,
+              p.questionId,
+              p.selectedOptionId,
+              p.selectedBoolean,
+              p.revision
+            )
+            .then(async ({ data: syncData, error: syncErr }) => {
+              if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
+                await markAnswerSynced(attemptId, p.questionId, p.revision);
+              } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
+                await markAnswerSyncError(
+                  attemptId,
+                  p.questionId,
+                  p.revision,
+                  'Deadline elapsed'
+                );
+              } else if (syncData?.stale_rejected) {
+                if (syncData.current_revision) {
+                  revisionMapRef.current[p.questionId] = Math.max(
+                    revisionMapRef.current[p.questionId] || 0,
+                    Number(syncData.current_revision)
+                  );
+                }
+                await markAnswerSyncError(
+                  attemptId,
+                  p.questionId,
+                  p.revision,
+                  'Server has a newer revision (stale write rejected)'
+                );
+              } else {
+                await markAnswerSyncError(
+                  attemptId,
+                  p.questionId,
+                  p.revision,
+                  syncErr?.message || syncData?.message || 'Sync flush error'
+                );
+              }
+            })
+            .catch(async (netErr: any) => {
+              await markAnswerSyncError(
+                attemptId,
+                p.questionId,
+                p.revision,
+                netErr.message || 'Network flush error'
+              );
+            })
+        )
+      );
+
+      // Independently verify remaining unacknowledged answers
+      const remaining = await getPendingAnswers(attemptId);
+      return remaining.length === 0;
+    } catch (e) {
+      console.warn('[AssessmentAttempt] Pending answers pre-flush notice:', e);
+      const remaining = await getPendingAnswers(attemptId);
+      return remaining.length === 0;
+    }
+  };
+
+  // Robust Submission Lifecycle Engine
+  // 'READY' -> 'SUBMITTING' -> 'VERIFYING' -> 'RETRY_PENDING' -> 'SAVED' -> 'FAILED_RECOVERABLE'
+  const executeSubmissionLifecycle = useCallback(
+    async (_reason?: string, isAuto = false) => {
+      if (!attempt || !assessmentId) return;
+      if (isSubmittingProcessRef.current) return;
+
+      isSubmittingProcessRef.current = true;
+      setSubmitting(true);
+      setSubmissionPhase('SUBMITTING');
+      setSubmissionErrorMessage(null);
+      exitFullscreenSafely();
+
+      // Stable idempotency key
+      getOrCreateSubmissionIdempotencyKey(attempt.id);
+
+      // Pre-submission flush: make sure all local answers are posted to the database
+      const allFlushed = await flushPendingAnswers(attempt.id);
+      const unacknowledged = await getPendingAnswers(attempt.id);
+
+      // H-01: Block manual submission if answer synchronization failed or unacknowledged answers remain.
+      // Do NOT finalize a manual submission using potentially stale server data.
+      if (!isAuto && (!allFlushed || unacknowledged.length > 0)) {
+        isSubmittingProcessRef.current = false;
+        setSubmitting(false);
+        setSubmissionPhase('FAILED_RECOVERABLE');
+        setIsSubmitModalOpen(false);
+        setSubmissionErrorMessage(
+          `Unable to finalize submission: ${unacknowledged.length} answer${
+            unacknowledged.length > 1 ? 's' : ''
+          } could not be confirmed by the server. Your answers are securely preserved on your device. Please verify your internet connection and click "Retry Submission".`
+        );
+        return;
+      }
+
+      // Jitter for deadline bursts (500ms - 2500ms)
+      if (isAuto) {
+        const jitterMs = Math.floor(Math.random() * 2000) + 500;
+        await new Promise((resolve) => setTimeout(resolve, jitterMs));
+      }
+
+      const MAX_RETRIES = 2;
+      let submitTry = 0;
+      let verifiedFinal = false;
+      let finalStatus: string = isAuto ? 'EXPIRED' : 'SUBMITTED';
+
+      while (submitTry <= MAX_RETRIES) {
+        submitTry++;
+        try {
+          const submitRes = await assessmentService.submitAttempt(attempt.id);
+          if (!submitRes.error && submitRes.data?.success !== false) {
+            verifiedFinal = true;
+            if (submitRes.data?.status) {
+              finalStatus = submitRes.data.status;
+            }
+            break;
+          }
+          console.warn(`[AssessmentAttempt] Submit attempt ${submitTry} failed:`, submitRes.error || submitRes.data);
+        } catch (netErr) {
+          console.warn(`[AssessmentAttempt] Submit attempt ${submitTry} network error:`, netErr);
+        }
+
+        // VERIFICATION PROBE (Never retry blindly!)
+        // Enforce exact attempt ID matching to prevent matching previous finalized attempts
+        setSubmissionPhase('VERIFYING');
+        try {
+          const verify = await assessmentService.getMyAttempt(assessmentId);
+          if (verify.data && verify.data.id === attempt.id && verify.data.status !== 'IN_PROGRESS') {
+            verifiedFinal = true;
+            finalStatus = verify.data.status;
+            break;
+          }
+        } catch (probeErr) {
+          console.warn('[AssessmentAttempt] Verification probe failed:', probeErr);
+        }
+
+        if (submitTry <= MAX_RETRIES) {
+          setSubmissionPhase('RETRY_PENDING');
+          const backoff = Math.pow(2, submitTry) * 1000 + Math.floor(Math.random() * 1000);
+          await new Promise((r) => setTimeout(r, backoff));
+          setSubmissionPhase('SUBMITTING');
+        }
+      }
+
+      if (verifiedFinal) {
+        setSubmissionPhase('SAVED');
+        // Safely check whether all answers are accounted for before clearing local storage
+        const remainingUnsynced = await getPendingAnswers(attempt.id);
+        if (remainingUnsynced.length === 0) {
+          await clearAttemptLocalAnswers(attempt.id);
+        } else {
+          console.warn(
+            `[AssessmentAttempt] Preserving ${remainingUnsynced.length} unacknowledged local answers after finalization for administrative review.`
+          );
+        }
+        clearSubmissionIdempotencyKey(attempt.id);
+
+        // Distinguish terminal states: Only voluntary / successful SUBMITTED attempts
+        // play celebration sounds and open the feedback modal. TERMINATED or EXPIRED sessions
+        // must never present misleading success celebrations.
+        if (finalStatus === 'SUBMITTED') {
+          playRegistrationSuccessSound({ dedupeKey: `assessment-submit-${attempt.id}` });
+          setShowFeedbackModal(true);
+          setIsSubmitModalOpen(false);
+        } else if (finalStatus === 'TERMINATED') {
+          setIsTerminated(true);
+          setStrikeCount(3);
+          setWarningModalMessage(
+            'Your examination session has been terminated by the proctoring engine due to anti-cheat policy violations.'
+          );
+          setIsSubmitModalOpen(false);
+        } else {
+          // EXPIRED
+          setIsSubmitModalOpen(false);
+          navigate(`/assessments/${assessmentId}/result`);
+        }
+        return;
+      }
+
+      // Submission outcome remains uncertain after bounded retries:
+      // CRITICAL: NEVER navigate to /result when state is unverified or IN_PROGRESS!
+      setSubmissionPhase('FAILED_RECOVERABLE');
+      setSubmitting(false);
+      isSubmittingProcessRef.current = false;
+      setIsSubmitModalOpen(false);
+      setSubmissionErrorMessage(
+        isAuto
+          ? 'Exam deadline reached, but server confirmation was interrupted. Your answers are securely preserved on your device. Please click "Verify Status" or "Retry Submission".'
+          : 'Server traffic is unusually heavy. Your answers are securely preserved on your device. Please click "Verify Status" or "Retry Submission".'
+      );
+    },
+    [attempt, assessmentId, navigate, exitFullscreenSafely]
+  );
+
+  // Overall Countdown Interval
   useEffect(() => {
     if (!attempt || remainingSeconds <= 0) return;
 
@@ -226,7 +583,10 @@ export function AssessmentAttempt() {
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          handleAutoSubmit('Deadline elapsed.');
+          if (!autoSubmitTriggeredRef.current) {
+            autoSubmitTriggeredRef.current = true;
+            executeSubmissionLifecycle('Deadline elapsed.', true);
+          }
           return 0;
         }
         return prev - 1;
@@ -234,27 +594,9 @@ export function AssessmentAttempt() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [attempt, remainingSeconds]);
+  }, [attempt, remainingSeconds, executeSubmissionLifecycle]);
 
-  // Handle Automatic Finalization on Expiry
-  const handleAutoSubmit = useCallback(async (_reason?: string) => {
-    if (!attempt || submitting) return;
-    setSubmitting(true);
-    exitFullscreenSafely();
-    try {
-      // Safe client-side jitter (500ms - 2500ms) to spread deadline submission bursts across the connection pool
-      const jitterMs = Math.floor(Math.random() * 2000) + 500;
-      await new Promise((resolve) => setTimeout(resolve, jitterMs));
-      const { error: submitErr } = await assessmentService.submitAttempt(attempt.id);
-      if (!submitErr) {
-        playRegistrationSuccessSound({ dedupeKey: `assessment-submit-${attempt.id}` });
-      }
-      navigate(`/assessments/${assessmentId}/result`);
-    } catch (err) {
-      console.error('Auto submit error:', err);
-      navigate(`/assessments/${assessmentId}/result`);
-    }
-  }, [attempt, assessmentId, navigate, submitting, exitFullscreenSafely]);
+
 
   // Record Proctoring Violation (Tab-switch detection)
   const triggerViolation = useCallback(async () => {
@@ -351,82 +693,225 @@ export function AssessmentAttempt() {
     };
   }, [loading, isTerminated, attempt, triggerViolation]);
 
-  // Answer Selection & Immediate Autosave
+  // Prevent accidental tab closure if autosave or submission is in-flight or unacknowledged
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isTerminated || submissionPhase === 'SAVED') return;
+      if (
+        saveStatus === 'SAVING' ||
+        saveStatus === 'ERROR' ||
+        submissionPhase === 'SUBMITTING' ||
+        submissionPhase === 'VERIFYING'
+      ) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isTerminated, submissionPhase, saveStatus]);
+
+  // Answer Selection with Durable Local Persistence & Debounced Autosave
   const handleSelectAnswer = async (selectedOptionId?: string | null, selectedBoolean?: boolean | null) => {
-    if (!attempt || questions.length === 0) return;
+    if (!attempt || questions.length === 0 || isTerminated || submissionPhase === 'SUBMITTING' || submissionPhase === 'VERIFYING') return;
     const currentQ = questions[currentIndex];
     if (!currentQ) return;
 
-    // Trigger Kahoot-style non-revealing reaction!
-    // Critical Anti-Cheat Policy:
-    // Identical rotating message pool used regardless of option selected; zero correctness awareness or indication.
-    const reactionMsg = getRotatingAssessmentMessage('ANSWER_SELECTED', currentIndex);
-    if (reactionMsg) {
-      setAnswerReaction(reactionMsg.text);
-      if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current);
-      reactionTimeoutRef.current = setTimeout(() => {
-        setAnswerReaction(null);
-      }, 3500);
+    // Strict monotonic revision generation:
+    // Takes Math.max(Date.now(), (highestKnown || 0) + 1) to guarantee strict monotonicity
+    // across multiple tabs, page reloads, rapid clicks, and device switches.
+    const nextRevision = await getNextRevision(
+      attempt.id,
+      currentQ.id,
+      revisionMapRef.current[currentQ.id]
+    );
+    revisionMapRef.current[currentQ.id] = nextRevision;
+
+    // Part H: Trigger random motivational cheer toast near bottom-right with 8-second cooldown
+    const now = Date.now();
+    if (now - lastQuoteTimeRef.current >= 8000) {
+      lastQuoteTimeRef.current = now;
+      const quote = LOCAL_MOTIVATIONAL_QUOTES[Math.floor(Math.random() * LOCAL_MOTIVATIONAL_QUOTES.length)];
+      setActiveQuote(quote);
+      if (quoteTimeoutRef.current) clearTimeout(quoteTimeoutRef.current);
+      quoteTimeoutRef.current = setTimeout(() => {
+        setActiveQuote(null);
+      }, 4000);
     }
 
-    // Optimistic UI update
+    // 1. Optimistic UI update
     setAnswersMap((prev) => ({
       ...prev,
       [currentQ.id]: { selectedOptionId, selectedBoolean },
     }));
 
-    setSaveStatus('SAVING');
+    // 2. Persist locally to IndexedDB/localStorage immediately as LOCAL_PENDING
     try {
-      const { data, error: err } = await assessmentService.autosaveAnswer(
-        attempt.id,
-        currentQ.id,
-        selectedOptionId,
-        selectedBoolean
-      );
-
-      if (err) throw err;
-
-      if (data?.expired) {
-        // Exam deadline elapsed during autosave
-        exitFullscreenSafely();
-        navigate(`/assessments/${assessmentId}/result`);
-        return;
-      }
-
-      setSaveStatus('SAVED');
-    } catch (err) {
-      console.error('Autosave failed:', err);
-      setSaveStatus('ERROR');
+      await saveLocalAnswer({
+        attemptId: attempt.id,
+        questionId: currentQ.id,
+        selectedOptionId: selectedOptionId || null,
+        selectedBoolean: selectedBoolean !== undefined ? selectedBoolean : null,
+        revision: nextRevision,
+        status: 'LOCAL_PENDING',
+      });
+    } catch (storeErr) {
+      console.warn('[AssessmentAttempt] Local answer save warning:', storeErr);
     }
-  };
 
+    setSaveStatus('SAVING');
+
+    // 3. Debounce server autosave (300ms) to coalesce rapid option toggling
+    if (pendingDebounceTimersRef.current[currentQ.id]) {
+      clearTimeout(pendingDebounceTimersRef.current[currentQ.id]);
+    }
+
+    pendingDebounceTimersRef.current[currentQ.id] = setTimeout(async () => {
+      delete pendingDebounceTimersRef.current[currentQ.id];
+      try {
+        const { data, error: err } = await assessmentService.autosaveAnswer(
+          attempt.id,
+          currentQ.id,
+          selectedOptionId,
+          selectedBoolean,
+          nextRevision
+        );
+
+        if (err) throw err;
+
+        if (data?.status === 'EXPIRED' || data?.expired) {
+          // Exam deadline elapsed during autosave
+          if (revisionMapRef.current[currentQ.id] === nextRevision) {
+            await markAnswerSyncError(attempt.id, currentQ.id, nextRevision, 'Deadline elapsed');
+            setSaveStatus('ERROR');
+          }
+          exitFullscreenSafely();
+          executeSubmissionLifecycle('Deadline expired during autosave', true);
+          return;
+        }
+
+        if (data?.stale_rejected) {
+          if (data.current_revision) {
+            revisionMapRef.current[currentQ.id] = Math.max(
+              revisionMapRef.current[currentQ.id] || 0,
+              Number(data.current_revision)
+            );
+          }
+          if (revisionMapRef.current[currentQ.id] === nextRevision) {
+            await markAnswerSyncError(
+              attempt.id,
+              currentQ.id,
+              nextRevision,
+              'Stale revision rejected by server'
+            );
+            setSaveStatus('ERROR');
+          }
+          return;
+        }
+
+        if (!data?.success) {
+          throw new Error(data?.message || 'Autosave rejected by server');
+        }
+
+        // Only mark SYNCED if verified successful and no newer revision was made while request was in-flight
+        if (revisionMapRef.current[currentQ.id] === nextRevision) {
+          await markAnswerSynced(attempt.id, currentQ.id, nextRevision);
+          const stillPending = await getPendingAnswers(attempt.id);
+          setSaveStatus(stillPending.length === 0 ? 'SAVED' : 'ERROR');
+        }
+      } catch (err: any) {
+        console.error('Autosave failed:', err);
+        if (revisionMapRef.current[currentQ.id] === nextRevision) {
+          await markAnswerSyncError(attempt.id, currentQ.id, nextRevision, err.message || 'Sync error');
+          setSaveStatus('ERROR');
+        }
+      }
+    }, 300);
+  };
 
   // Manual Voluntary Submission
   const handleManualSubmit = async () => {
+    await executeSubmissionLifecycle('Manual voluntary submission', false);
+  };
+
+  // Manual Verification Probe for Recoverable Failure State
+  const handleManualVerifyStatus = async () => {
     if (!attempt || !assessmentId) return;
     setSubmitting(true);
-    exitFullscreenSafely();
     try {
-      const { error: err } = await assessmentService.submitAttempt(attempt.id);
-      if (err) throw err;
-      playRegistrationSuccessSound({ dedupeKey: `assessment-submit-${attempt.id}` });
+      const verify = await assessmentService.getMyAttempt(assessmentId);
+      if (verify.data && verify.data.id === attempt.id && verify.data.status !== 'IN_PROGRESS') {
+        setSubmissionPhase('SAVED');
+        const remaining = await getPendingAnswers(attempt.id);
+        if (remaining.length === 0) {
+          await clearAttemptLocalAnswers(attempt.id);
+        } else {
+          console.warn(
+            `[AssessmentAttempt] Preserving ${remaining.length} unacknowledged local answers after probe verification.`
+          );
+        }
+        clearSubmissionIdempotencyKey(attempt.id);
+
+        if (verify.data.status === 'SUBMITTED') {
+          playRegistrationSuccessSound({ dedupeKey: `assessment-submit-${attempt.id}` });
+          setShowFeedbackModal(true);
+          setIsSubmitModalOpen(false);
+        } else if (verify.data.status === 'TERMINATED') {
+          setIsTerminated(true);
+          setStrikeCount(3);
+          setWarningModalMessage(
+            'Your examination session has been terminated by the proctoring engine due to anti-cheat policy violations.'
+          );
+          setIsSubmitModalOpen(false);
+        } else {
+          setIsSubmitModalOpen(false);
+          navigate(`/assessments/${assessmentId}/result`);
+        }
+        return;
+      }
+      setSubmissionErrorMessage(
+        'Your examination is still marked In Progress on the server. Please click "Retry Submission" to synchronize answers and complete submission.'
+      );
+    } catch (probeErr: any) {
+      setSubmissionErrorMessage(`Status verification probe failed: ${probeErr.message || 'Server unreachable'}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Part K: Post-submission Feedback Handlers
+  const handleSendFeedback = async () => {
+    if (!assessmentId || !attempt) {
+      navigate(`/assessments/${assessmentId}/result`);
+      return;
+    }
+    setSubmittingFeedback(true);
+    setFeedbackError(null);
+    try {
+      const { error: fbErr } = await assessmentService.submitAssessmentFeedback({
+        assessment_id: assessmentId,
+        attempt_id: attempt.id,
+        rating: feedbackRating,
+        feedback_text: feedbackText.trim() || undefined,
+      });
+      if (fbErr) {
+        console.warn('Feedback submission notice:', fbErr);
+        setFeedbackError('Feedback could not be recorded. You may retry or skip to view results.');
+        return;
+      }
       navigate(`/assessments/${assessmentId}/result`);
     } catch (err: any) {
-      console.error('Submit error:', err);
-      try {
-        const verify = await assessmentService.getMyAttempt(assessmentId);
-        if (verify.data && verify.data.status !== 'IN_PROGRESS') {
-          playRegistrationSuccessSound({ dedupeKey: `assessment-submit-${attempt.id}` });
-          navigate(`/assessments/${assessmentId}/result`, { replace: true });
-          return;
-        }
-      } catch {
-        // Fall through to display error
-      }
-      setError(err.message || 'Failed to submit assessment.');
-      setSubmitting(false);
-      setIsSubmitModalOpen(false);
+      setFeedbackError(err.message || 'Feedback could not be recorded. You may retry or skip.');
+    } finally {
+      setSubmittingFeedback(false);
     }
+  };
+
+  const handleSkipFeedback = () => {
+    navigate(`/assessments/${assessmentId}/result`);
   };
 
   const formatClock = (seconds: number) => {
@@ -485,25 +970,34 @@ export function AssessmentAttempt() {
 
         {/* Center / Right Telemetry */}
         <div className="flex items-center space-x-3 sm:space-x-6">
-          {/* Cloud Autosave Indicator */}
-          <div className="hidden sm:flex items-center space-x-1.5 text-xs text-gray-500">
+          {/* Device & Server Answer Synchronization Telemetry */}
+          <div className="hidden sm:flex items-center text-xs">
             {saveStatus === 'SAVED' && (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                <span className="text-[11px] text-gray-500 font-medium">Answer saved</span>
-              </>
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                title="Your answers are stored locally on this device and acknowledged by the assessment server"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Saved on device • Confirmed by server</span>
+              </span>
             )}
             {saveStatus === 'SAVING' && (
-              <>
-                <div className="w-3 h-3 border-2 border-kits-red border-t-transparent rounded-full animate-spin" />
-                <span className="text-[11px] text-gray-500 font-medium">Saving answer...</span>
-              </>
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+                title="Your answer is safely stored on this device; currently synchronizing to the cloud"
+              >
+                <div className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                <span>Saved on device • Syncing to cloud...</span>
+              </span>
             )}
             {saveStatus === 'ERROR' && (
-              <>
-                <AlertCircle className="w-3.5 h-3.5 text-red-500" />
-                <span className="text-[11px] text-red-500 font-medium">Sync interrupted (retrying)</span>
-              </>
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300"
+                title="Your answer is preserved on this device. Cloud synchronization was interrupted and will retry automatically"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Saved on device • Server sync interrupted</span>
+              </span>
             )}
           </div>
 
@@ -542,18 +1036,23 @@ export function AssessmentAttempt() {
             <span>{strikeCount}/3 Strikes</span>
           </div>
 
-          {/* Synchronized Server Countdown Clock */}
-          <div
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-mono text-xs sm:text-sm font-extrabold border ${
-              isTimeCritical
-                ? 'bg-red-600 text-white border-red-700 animate-pulse'
-                : isTimeWarning
-                ? 'bg-amber-500 text-white border-amber-600'
-                : 'bg-gray-900 text-white border-gray-950'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>{formatClock(remainingSeconds)}</span>
+          {/* Synchronized Server Countdown Clocks (Part J: Overall & Per-Question Timers) */}
+          {/* Synchronized Server Countdown Clock (Single Overall Assessment Timer) */}
+          <div className="flex items-center space-x-2">
+            <div
+              className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl font-mono text-xs sm:text-sm font-extrabold border shadow-xs transition-colors ${
+                isTimeCritical
+                  ? 'bg-red-600 text-white border-red-700 animate-pulse'
+                  : isTimeWarning
+                  ? 'bg-amber-500 text-white border-amber-600'
+                  : 'bg-gray-900 text-white border-gray-950'
+              }`}
+              title="Overall Examination Time Remaining"
+            >
+              <Clock className="w-4 h-4 text-white" />
+              <span className="text-[10px] uppercase font-sans font-black opacity-80 hidden sm:inline">Time Left:</span>
+              <span>{formatClock(remainingSeconds)}</span>
+            </div>
           </div>
 
           {/* Submit Button */}
@@ -601,33 +1100,68 @@ export function AssessmentAttempt() {
         </div>
       )}
 
+      {/* Submission Phase Recovery / Status Banner */}
+      {submissionPhase === 'FAILED_RECOVERABLE' && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-3 sm:px-6 shadow-sm">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-start space-x-3">
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <h4 className="text-sm font-bold text-red-900">Submission Response Interrupted</h4>
+                <p className="text-xs text-red-700 mt-0.5">{submissionErrorMessage}</p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleManualVerifyStatus}
+                disabled={submitting}
+                className="px-3.5 py-1.5 bg-white border border-red-300 hover:bg-red-50 text-red-700 text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? 'Verifying...' : 'Verify Status'}
+              </button>
+              <button
+                type="button"
+                onClick={() => executeSubmissionLifecycle('Retry after interrupted response', false)}
+                disabled={submitting}
+                className="px-3.5 py-1.5 bg-kits-red hover:bg-kits-red/90 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                Retry Submission
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {(submissionPhase === 'SUBMITTING' || submissionPhase === 'VERIFYING' || submissionPhase === 'RETRY_PENDING') && (
+        <div className="bg-blue-50 border-b border-blue-200 px-4 py-2.5 sm:px-6 shadow-sm">
+          <div className="max-w-7xl mx-auto flex items-center justify-between text-xs text-blue-900 font-semibold">
+            <div className="flex items-center space-x-2">
+              <div className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+              <span>
+                {submissionPhase === 'VERIFYING'
+                  ? 'Verifying server submission status...'
+                  : submissionPhase === 'RETRY_PENDING'
+                  ? 'High concurrency detected. Backing off before safe retry...'
+                  : 'Synchronizing answers and finalizing submission...'}
+              </span>
+            </div>
+            <span className="text-[11px] text-blue-700 font-mono">Do not close window</span>
+          </div>
+        </div>
+      )}
+
       {/* Main Body */}
       <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Left Column: Question Card (3 columns) */}
         <div className="lg:col-span-3 space-y-4">
           <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-6 sm:p-8 space-y-6">
-            {/* Non-revealing Encouraging Reaction */}
-            {answerReaction && (
-              <div className="p-3 bg-blue-50/90 border border-blue-200 rounded-2xl flex items-center justify-between text-xs text-[#003366] font-bold shadow-2xs animate-in fade-in slide-in-from-top-1 duration-150 motion-reduce:transition-none">
-                <div className="flex items-center space-x-2">
-                  <Sparkles className="w-4 h-4 text-[#C8102E] flex-shrink-0" />
-                  <span>{answerReaction}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAnswerReaction(null)}
-                  className="text-gray-400 hover:text-gray-600 ml-2"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
             {/* Question Meta */}
             <div className="flex justify-between items-center text-xs text-gray-500 border-b border-gray-100 pb-4">
-              <span className="font-bold text-gray-900 text-sm">
-                Question {currentIndex + 1} of {questions.length}
-              </span>
+              <div className="flex items-center space-x-2.5">
+                <span className="font-bold text-gray-900 text-sm">
+                  Question {currentIndex + 1} of {questions.length}
+                </span>
+              </div>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
                 {currentQuestion.points} Points
               </span>
@@ -851,6 +1385,124 @@ export function AssessmentAttempt() {
                 className="px-5 py-2 bg-kits-red hover:bg-kits-red/90 text-white text-xs font-bold rounded-xl shadow-sm transition disabled:opacity-50"
               >
                 {submitting ? 'Finalizing...' : 'Yes, Submit Final Exam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Part H: Non-blocking motivational quote toast near bottom-right of viewport */}
+      {activeQuote && (
+        <div 
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-40 max-w-xs sm:max-w-sm bg-white/95 backdrop-blur-md border border-blue-200/90 shadow-xl rounded-2xl p-3.5 flex items-start justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-200 motion-reduce:transition-none pointer-events-auto"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="p-1.5 rounded-xl bg-blue-50 text-kits-blue shrink-0 mt-0.5">
+              <Sparkles className="w-4 h-4 text-kits-red" />
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-kits-blue block">
+                Motivational Cheer
+              </span>
+              <p className="text-xs font-semibold text-gray-800 leading-snug mt-0.5">
+                {activeQuote}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveQuote(null)}
+            className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition shrink-0 cursor-pointer"
+            aria-label="Dismiss motivational message"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Part K: Optional Post-Submission Feedback Modal */}
+      {showFeedbackModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5">
+            <div className="flex items-center space-x-3">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-gray-900">
+                  Assessment Submitted!
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Your answers have been finalized and recorded securely.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-gray-700 block">
+                  How was your examination experience? (Optional)
+                </label>
+                <div className="flex items-center space-x-2 pt-1">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setFeedbackRating(star)}
+                      className="p-1 text-amber-400 hover:scale-110 transition cursor-pointer"
+                    >
+                      <Star
+                        className={`w-6 h-6 ${
+                          star <= feedbackRating ? 'fill-amber-400 text-amber-400' : 'text-gray-300'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                  <span className="text-xs font-bold text-gray-600 ml-2">
+                    {feedbackRating === 5 ? 'Excellent' : feedbackRating === 4 ? 'Good' : feedbackRating === 3 ? 'Average' : 'Needs Work'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1 pt-2">
+                <label className="text-xs font-bold text-gray-700 block">
+                  Additional comments or suggestions (Optional)
+                </label>
+                <textarea
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder="Share feedback on difficulty, question clarity, or the testing platform..."
+                  rows={3}
+                  className="w-full p-3 bg-white border border-gray-200 rounded-xl text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-kits-blue resize-none"
+                />
+              </div>
+            </div>
+
+            {feedbackError && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <p className="flex-1">{feedbackError}</p>
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-between items-center gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={handleSkipFeedback}
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-xl transition cursor-pointer text-center"
+              >
+                Skip for Now
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendFeedback}
+                disabled={submittingFeedback}
+                className="w-full sm:w-auto px-5 py-2.5 bg-kits-red hover:bg-red-700 text-white text-xs font-bold rounded-xl shadow-md transition disabled:opacity-50 cursor-pointer text-center"
+              >
+                {submittingFeedback ? 'Submitting...' : 'Submit Feedback'}
               </button>
             </div>
           </div>

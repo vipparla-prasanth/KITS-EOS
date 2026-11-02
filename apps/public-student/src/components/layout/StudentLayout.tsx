@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { isSessionValid } from '@kits-eos/shared';
@@ -16,10 +16,29 @@ const CookieConsentBanner = lazy(() => import('@kits-eos/shared/src/components/C
 export function StudentLayout() {
   const { isLoading, isAuthTransitioning } = useAuth();
   const location = useLocation();
+  const [mountSecondaryWidgets, setMountSecondaryWidgets] = useState(false);
 
   useEffect(() => {
-    const cleanup = initializeAppUpdateService();
-    return () => cleanup();
+    let cleanup: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      cleanup = initializeAppUpdateService();
+    }, 2500);
+    return () => {
+      clearTimeout(timer);
+      cleanup?.();
+    };
+  }, []);
+
+  // Defer non-critical floating widgets (KeosAssistant, CookieConsent) past initial LCP window
+  useEffect(() => {
+    let timer: any;
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const handle = (window as any).requestIdleCallback(() => setMountSecondaryWidgets(true), { timeout: 2000 });
+      return () => (window as any).cancelIdleCallback(handle);
+    } else {
+      timer = setTimeout(() => setMountSecondaryWidgets(true), 1500);
+      return () => clearTimeout(timer);
+    }
   }, []);
 
   const isProtectedPath = [
@@ -39,10 +58,10 @@ export function StudentLayout() {
 
   const isAuthRoute = location.pathname === '/login' || location.pathname === '/signup';
 
-  // Intermediate authenticated loading occurs during active session bootstrap for protected paths
+  // Intermediate authenticated loading occurs during active session bootstrap ONLY for protected paths
   // or when an authenticated session transitions into protected routes.
-  // Unauthenticated auth routes (/login, /signup) must NEVER be unmounted by transition state.
-  const isIntermediateLoading = (!isAuthRoute && isAuthTransitioning) || (isLoading && (isProtectedPath || isSessionValid()));
+  // Public pages (/, /events, etc.) and auth routes (/login, /signup) must NEVER be blocked by the full-screen spinner.
+  const isIntermediateLoading = (!isAuthRoute && isAuthTransitioning) || (isLoading && isProtectedPath && isSessionValid());
 
   if (isIntermediateLoading) {
     return <StudentPageLoadingFallback message={isAuthTransitioning ? 'Authenticating student session...' : 'Loading KITS Student Portal...'} />;
@@ -70,12 +89,16 @@ export function StudentLayout() {
         </Suspense>
       </main>
       <StudentFooter />
-      <Suspense fallback={null}>
-        <KeosAssistant />
-      </Suspense>
-      <Suspense fallback={null}>
-        <CookieConsentBanner />
-      </Suspense>
+      {mountSecondaryWidgets && (
+        <>
+          <Suspense fallback={null}>
+            <KeosAssistant />
+          </Suspense>
+          <Suspense fallback={null}>
+            <CookieConsentBanner />
+          </Suspense>
+        </>
+      )}
       <AppUpdateNotification />
     </div>
   );

@@ -20,14 +20,16 @@ import {
   Zap,
   TrendingDown,
   Check,
-  AlertTriangle,
 } from 'lucide-react';
 import {
   assessmentService,
+  supabase,
   generateStudentPerformanceCsv,
   getAssessmentReportCsvFilename,
   renderSequentialStudentPerformancePngs,
   downloadSequentialReportPngs,
+  exportAssessmentResultsExcel,
+  isAssessmentResultsReleased,
 } from '@kits-eos/shared';
 import type { AssessmentReportData } from '@kits-eos/shared';
 import {
@@ -36,6 +38,7 @@ import {
   OptionDistributionChart,
   PerformanceDistributionCard,
 } from './AssessmentCharts';
+import { QuestionResponsesModal } from './QuestionResponsesModal';
 
 interface AssessmentReportViewProps {
   assessmentId: string;
@@ -60,7 +63,7 @@ export function AssessmentReportView({
   // Players tab state
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PASSED' | 'FAILED' | 'SUBMITTED' | 'EXPIRED' | 'TERMINATED'>('ALL');
-  const [sortField, setSortField] = useState<'rank' | 'academic_score' | 'academic_percentage' | 'eos_points' | 'total_response_time_seconds'>('rank');
+  const [sortField, setSortField] = useState<'rank' | 'academic_score' | 'academic_percentage' | 'strike_count' | 'total_response_time_seconds'>('rank');
   const [sortAsc, setSortAsc] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(25);
@@ -68,9 +71,15 @@ export function AssessmentReportView({
   // Export progress states
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [isExportingPng, setIsExportingPng] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [pngProgressMessage, setPngProgressMessage] = useState<string | null>(null);
   const [actionSuccessNotice, setActionSuccessNotice] = useState<string | null>(null);
   const [isFinalizing, setIsFinalizing] = useState(false);
+  const [selectedQuestionForModal, setSelectedQuestionForModal] = useState<{
+    question: any;
+    num: number;
+    initialTab: 'CORRECT' | 'WRONG';
+  } | null>(null);
 
   const fetchReport = async () => {
     setLoading(true);
@@ -166,9 +175,66 @@ export function AssessmentReportView({
     }
   };
 
+  // Strict Confidentiality Check: True only when CLOSED and end_time has elapsed
+  const isResultsReleased = useMemo(() => {
+    return isAssessmentResultsReleased(report?.assessment);
+  }, [report?.assessment]);
+
+  // Official Assessment Results Excel Export Action
+  const handleExportResultsExcel = async () => {
+    if (!report) return;
+
+    if (!isResultsReleased) {
+      alert(
+        'Assessment results remain confidential until the examination is closed and the official deadline has elapsed.'
+      );
+      return;
+    }
+
+    setIsExportingExcel(true);
+    try {
+      // If some student records are missing section and user is admin (no coordinatorToken),
+      // gracefully pre-fetch sections from student_profiles for parity
+      let sectionLookup: Map<string, string> | undefined = undefined;
+      const needsSection = (report.students || []).some(
+        (st) => !(st as any).section || (st as any).section === '—' || (st as any).section === 'N/A'
+      );
+
+      if (needsSection && !coordinatorToken) {
+        try {
+          const userIds = (report.students || []).map((s) => s.student_id).filter(Boolean);
+          if (userIds.length > 0) {
+            const { data: profiles } = await supabase
+              .from('student_profiles')
+              .select('user_id, section, other_section')
+              .in('user_id', userIds);
+
+            if (profiles && profiles.length > 0) {
+              sectionLookup = new Map();
+              for (const p of profiles) {
+                const sec = p.section === 'OTHER' ? (p.other_section || 'OTHER') : (p.section || '—');
+                sectionLookup.set(p.user_id, sec);
+              }
+            }
+          }
+        } catch (lookupErr) {
+          console.warn('Optional student section enrichment skipped:', lookupErr);
+        }
+      }
+
+      const filename = await exportAssessmentResultsExcel(report, { sectionLookup });
+      setActionSuccessNotice(`Official assessment results exported to Excel (${filename}).`);
+    } catch (err: any) {
+      console.error('Failed to export Assessment Results Excel:', err);
+      alert('Failed to export results: ' + (err.message || 'Unknown error occurred.'));
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   // Filtered and Sorted Students
   const filteredStudents = useMemo(() => {
-    if (!report?.students) return [];
+    if (!report?.students || !Array.isArray(report.students)) return [];
 
     let list = [...report.students];
 
@@ -219,13 +285,13 @@ export function AssessmentReportView({
 
   // Difficult questions (< 40% accuracy)
   const difficultQuestions = useMemo(() => {
-    if (!report?.questions) return [];
+    if (!report?.questions || !Array.isArray(report.questions)) return [];
     return report.questions.filter((q) => q.is_difficult);
   }, [report]);
 
   // Top 3 Podium
   const topPodium = useMemo(() => {
-    if (!report?.students) return [];
+    if (!report?.students || !Array.isArray(report.students)) return [];
     return report.students.slice(0, 3);
   }, [report]);
 
@@ -268,7 +334,11 @@ export function AssessmentReportView({
     );
   }
 
-  const { assessment, summary, students, questions, feedback } = report;
+  const assessment = report.assessment || ({} as any);
+  const summary = report.summary || ({} as any);
+  const students = Array.isArray(report.students) ? report.students : [];
+  const questions = Array.isArray(report.questions) ? report.questions : [];
+  const feedback = report.feedback || null;
 
   return (
     <div className="space-y-6">
@@ -328,6 +398,25 @@ export function AssessmentReportView({
                 <span>{isFinalizing ? 'Finalizing...' : 'Close & Finalize Report'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleExportResultsExcel}
+              disabled={isExportingExcel || !isResultsReleased || students.length === 0}
+              className="inline-flex items-center px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition shadow-2xs space-x-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title={
+                !isResultsReleased
+                  ? 'Assessment results remain confidential until the examination is officially closed and concluded.'
+                  : 'Download Official Assessment Results Excel (.xlsx)'
+              }
+            >
+              {isExportingExcel ? (
+                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4" />
+              )}
+              <span>{isExportingExcel ? 'Preparing...' : 'Export Results'}</span>
+            </button>
 
             <button
               type="button"
@@ -597,7 +686,7 @@ export function AssessmentReportView({
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-gray-900">Top Standings</h3>
-                    <p className="text-[11px] text-gray-500">Highest ranked candidates based on score and speed.</p>
+                    <p className="text-[11px] text-gray-500">Highest ranked candidates based on academic score.</p>
                   </div>
                 </div>
                 <button
@@ -632,8 +721,8 @@ export function AssessmentReportView({
                         <div className="font-bold font-mono text-kits-blue text-sm">
                           {st.academic_score} / {st.max_score} pts
                         </div>
-                        <div className="text-[10px] text-purple-700 font-mono font-bold">
-                          +{st.eos_points} EOS Speed pts
+                        <div className="text-[10px] text-gray-500 font-mono">
+                          {st.strike_count && st.strike_count > 0 ? `${st.strike_count} strike${st.strike_count > 1 ? 's' : ''}` : '0 strikes'}
                         </div>
                       </div>
                     </div>
@@ -813,16 +902,16 @@ export function AssessmentReportView({
                   <th
                     className="py-3 px-3 text-right cursor-pointer hover:bg-gray-100 transition"
                     onClick={() => {
-                      if (sortField === 'eos_points') setSortAsc(!sortAsc);
+                      if (sortField === 'strike_count') setSortAsc(!sortAsc);
                       else {
-                        setSortField('eos_points');
-                        setSortAsc(false);
+                        setSortField('strike_count');
+                        setSortAsc(true);
                       }
                     }}
                   >
-                    <div className="inline-flex items-center space-x-1 justify-end text-purple-700">
-                      <span>EOS Speed Pts</span>
-                      <ArrowUpDown className="w-3 h-3 text-purple-400" />
+                    <div className="inline-flex items-center space-x-1 justify-end text-slate-700">
+                      <span>Strikes</span>
+                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
                     </div>
                   </th>
                   <th className="py-3 px-3 text-center">Accuracy (C / I / U)</th>
@@ -915,10 +1004,12 @@ export function AssessmentReportView({
                         </span>
                       </td>
 
-                      {/* EOS Speed Bonus (Distinct Column!) */}
+                      {/* Valid Strikes (Distinct Column!) */}
                       <td className="py-3 px-3 text-right">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md font-mono font-bold text-xs bg-purple-50 text-purple-700 border border-purple-200">
-                          +{st.eos_points.toFixed(0)} pts
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono font-bold text-xs ${
+                          (st.strike_count || 0) > 0 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-50 text-slate-600 border border-slate-200'
+                        }`}>
+                          {st.strike_count || 0}
                         </span>
                       </td>
 
@@ -994,7 +1085,7 @@ export function AssessmentReportView({
             </div>
           ) : (
             <div className="space-y-4">
-              {questions.map((q) => (
+              {questions.map((q, idx) => (
                 <div key={q.question_id} className="p-5 bg-white rounded-2xl border border-gray-200/90 shadow-sm space-y-4">
                   {/* Question Header */}
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
@@ -1008,13 +1099,26 @@ export function AssessmentReportView({
                       <span className="font-bold text-xs text-gray-700">
                         {q.points} {q.points === 1 ? 'Mark' : 'Marks'}
                       </span>
-                      <span className="text-gray-400 text-xs">
-                        • {q.time_limit_seconds}s limit
-                      </span>
-                      {q.is_difficult && (
-                        <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-100 text-red-800 flex items-center space-x-1">
-                          <AlertTriangle className="w-3 h-3 text-red-600" />
-                          <span>Difficult Question (&lt; 40% Correct)</span>
+                      {/* Difficulty Indicator Badge (Phase 8) */}
+                      {q.total_responses >= 3 ? (
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                            q.total_responses > 0 && (q.correct_count / q.total_responses) >= 0.8
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : q.total_responses > 0 && (q.correct_count / q.total_responses) >= 0.5
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : 'bg-red-100 text-red-800 border border-red-300'
+                          }`}
+                        >
+                          {q.total_responses > 0 && (q.correct_count / q.total_responses) >= 0.8
+                            ? 'EASY'
+                            : q.total_responses > 0 && (q.correct_count / q.total_responses) >= 0.5
+                            ? 'MODERATE'
+                            : 'DIFFICULT'}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-gray-100 text-gray-600 border border-gray-300">
+                          Insufficient Attempts
                         </span>
                       )}
                     </div>
@@ -1039,7 +1143,7 @@ export function AssessmentReportView({
                   {/* Accuracy Donut Visualizer */}
                   <div className="p-3.5 bg-gray-50/70 border border-gray-200/80 rounded-xl">
                     <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block mb-2">
-                      Response Accuracy Proportion:
+                      Response Accuracy Proportion (Click green/red to inspect candidates):
                     </span>
                     <AccuracyDonutChart
                       correct={q.correct_count}
@@ -1047,6 +1151,20 @@ export function AssessmentReportView({
                       unanswered={q.unanswered_count}
                       totalResponses={q.total_responses}
                       compact={true}
+                      onCorrectClick={() =>
+                        setSelectedQuestionForModal({
+                          question: q,
+                          num: q.question_number || idx + 1,
+                          initialTab: 'CORRECT',
+                        })
+                      }
+                      onIncorrectClick={() =>
+                        setSelectedQuestionForModal({
+                          question: q,
+                          num: q.question_number || idx + 1,
+                          initialTab: 'WRONG',
+                        })
+                      }
                     />
                   </div>
 
@@ -1142,6 +1260,23 @@ export function AssessmentReportView({
             </div>
           )}
         </div>
+      )}
+
+      {/* Interactive Question Responses Investigation Modal */}
+      {selectedQuestionForModal && (
+        <QuestionResponsesModal
+          isOpen={Boolean(selectedQuestionForModal)}
+          onClose={() => setSelectedQuestionForModal(null)}
+          assessmentId={assessmentId}
+          questionId={selectedQuestionForModal.question.question_id || selectedQuestionForModal.question.id}
+          questionNumber={selectedQuestionForModal.num}
+          questionText={selectedQuestionForModal.question.question_text}
+          questionType={selectedQuestionForModal.question.question_type}
+          points={selectedQuestionForModal.question.points}
+          initialTab={selectedQuestionForModal.initialTab}
+          coordinatorToken={coordinatorToken}
+          answersReleased={true}
+        />
       )}
     </div>
   );

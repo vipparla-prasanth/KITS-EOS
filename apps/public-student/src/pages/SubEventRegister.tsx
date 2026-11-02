@@ -244,10 +244,13 @@ export function SubEventRegister() {
   // Submission result from server
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+  const registrationPaymentRef = useRef<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [registrationResult, setRegistrationResult] = useState<any | null>(null);
   const [isAlreadyRegistered, setIsAlreadyRegistered] = useState(false);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [isRegistrationPendingVerification, setIsRegistrationPendingVerification] = useState(false);
+  const [isVerifyingReg, setIsVerifyingReg] = useState(false);
 
   // Active view tab on confirmed screen: 'IDCARD' | 'QRPASS' | 'RECEIPT' | 'TOKEN'
   const [confirmedTab, setConfirmedTab] = useState<'IDCARD' | 'QRPASS' | 'RECEIPT' | 'TOKEN'>('IDCARD');
@@ -820,6 +823,63 @@ export function SubEventRegister() {
     executeServerRegistration(paymentMethod);
   };
 
+  const verifyAuthoritativeRegistration = async (subEventId: string, leaderId: string) => {
+    try {
+      const { data: verifiedReg, error: probeErr } = await supabase
+        .from('registrations')
+        .select(`
+          id,
+          status,
+          created_at,
+          teams (
+            id,
+            team_name,
+            team_members (*)
+          ),
+          payments (*)
+        `)
+        .eq('sub_event_id', subEventId)
+        .eq('leader_id', leaderId)
+        .neq('status', 'CANCELLED')
+        .maybeSingle();
+
+      if (!probeErr && verifiedReg) {
+        return verifiedReg;
+      }
+    } catch (e) {
+      console.warn('[SubEventRegister] Verification probe error:', e);
+    }
+    return null;
+  };
+
+  const handleManualCheckRegistrationStatus = async () => {
+    if (!user?.id || !subEvent?.id) return;
+    setIsVerifyingReg(true);
+    try {
+      const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+      if (committedReg) {
+        setIsRegistrationPendingVerification(false);
+        registrationPaymentRef.current = null;
+        const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+        const normalized = normalizeRegistrationResponse(committedReg, {
+          mode,
+          teamName: t?.team_name || teamName,
+          isFreeEvent,
+        });
+        setRegistrationResult(normalized);
+        setStep('CONFIRMED');
+        await discardDraftRef.current?.();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setSubmitError('No committed registration found on server. You may safely submit again.');
+    } catch (err: any) {
+      setSubmitError(`Verification check failed: ${err.message || 'Server unreachable'}`);
+    } finally {
+      setIsVerifyingReg(false);
+    }
+  };
+
   const executeServerRegistration = async (selectedMethod: PaymentMethod | 'FREE') => {
     if (isSubmittingRef.current) return;
     if (!subEvent || !event || !isSubEventRegistrationAvailable(subEvent, event)) {
@@ -829,6 +889,7 @@ export function SubEventRegister() {
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     setSubmitError(null);
+    setIsRegistrationPendingVerification(false);
     setStep('PROCESSING');
 
     try {
@@ -841,21 +902,31 @@ export function SubEventRegister() {
           snapshot_college: leaderCollege.trim(),
           is_leader: true,
         },
-        ...(mode === 'TEAM' ? teamMembers.map(m => ({
-          snapshot_name: m.name.trim(),
-          snapshot_roll_number: m.roll_number.trim().toUpperCase(),
-          snapshot_department: m.department.trim(),
-          snapshot_year: Number(m.year_of_study),
-          snapshot_college: m.college.trim(),
-          is_leader: false,
-        })) : [])
+        ...(mode === 'TEAM'
+          ? teamMembers.map((m) => ({
+              snapshot_name: m.name.trim(),
+              snapshot_roll_number: m.roll_number.trim().toUpperCase(),
+              snapshot_department: m.department.trim(),
+              snapshot_year: Number(m.year_of_study),
+              snapshot_college: m.college.trim(),
+              is_leader: false,
+            }))
+          : []),
       ];
 
-      const refCode = selectedMethod === 'COD' 
-        ? (subEvent?.payment_mode === 'REGISTER_ONLINE_PAY_OFFLINE' ? `OFFLINE-${Date.now().toString().slice(-8)}` : `COD-${Date.now().toString().slice(-8)}`)
-        : selectedMethod === 'FREE'
-          ? `FREE-${Date.now().toString().slice(-8)}`
-          : (demoPaymentRef || `UPI-DEMO-${Date.now().toString().slice(-8)}`);
+      // Maintain a stable payment reference / idempotency key across retries
+      if (!registrationPaymentRef.current) {
+        const refCode =
+          selectedMethod === 'COD'
+            ? subEvent?.payment_mode === 'REGISTER_ONLINE_PAY_OFFLINE'
+              ? `OFFLINE-${Date.now().toString().slice(-8)}`
+              : `COD-${Date.now().toString().slice(-8)}`
+            : selectedMethod === 'FREE'
+            ? `FREE-${Date.now().toString().slice(-8)}`
+            : demoPaymentRef || `UPI-DEMO-${Date.now().toString().slice(-8)}`;
+        registrationPaymentRef.current = refCode;
+      }
+      const refCode = registrationPaymentRef.current;
 
       const payload = {
         sub_event_id: subEvent.id,
@@ -867,227 +938,241 @@ export function SubEventRegister() {
         payment_reference: refCode,
       };
 
-      let result: any = null;
-      let funcErr: any = null;
+      // 1. Direct Atomic RPC Invocation (Primary safe path)
+      let rpcData: any = null;
+      let rpcErr: any = null;
 
-      // Direct Atomic RPC Invocation (Low-Latency Path: bypasses Edge Function double-hop)
-      const { data: rpcData, error: rpcErr } = await supabase.rpc('student_register_atomic', {
-        p_sub_event_id: payload.sub_event_id,
-        p_mode: payload.mode,
-        p_team_name: payload.team_name,
-        p_team_members: payload.team_members,
-        p_uploaded_documents: payload.uploaded_documents,
-        p_payment_method: payload.payment_method,
-        p_payment_reference: payload.payment_reference,
-      });
+      try {
+        const res = await supabase.rpc('student_register_atomic', {
+          p_sub_event_id: payload.sub_event_id,
+          p_mode: payload.mode,
+          p_team_name: payload.team_name,
+          p_team_members: payload.team_members,
+          p_uploaded_documents: payload.uploaded_documents,
+          p_payment_method: payload.payment_method,
+          p_payment_reference: payload.payment_reference,
+        });
+        rpcData = res.data;
+        rpcErr = res.error;
+      } catch (callErr: any) {
+        rpcErr = callErr;
+      }
 
+      // Success path: Server confirmed atomic registration
       if (!rpcErr && rpcData && rpcData.success !== false) {
-        result = normalizeRegistrationResponse(rpcData, {
+        const result = normalizeRegistrationResponse(rpcData, {
           mode,
           teamName,
           isFreeEvent,
           createdMembers: rpcData.members,
         });
-      } else {
-        // Fallback to Edge Function if direct RPC call failed or returned failure
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData.session?.access_token;
-        const fallbackRes = await supabase.functions.invoke('student-register', {
-          body: payload,
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        if (!fallbackRes.error && fallbackRes.data && fallbackRes.data.success !== false) {
-          result = normalizeRegistrationResponse(fallbackRes.data, {
+        registrationPaymentRef.current = null;
+        setRegistrationResult(result);
+        setStep('CONFIRMED');
+        await discardDraftRef.current?.();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // 2. Deterministic Server-side Business Errors (Never retry blindly!)
+      if (rpcData && rpcData.success === false) {
+        const errCode = rpcData.code || '';
+        const errMsg = rpcData.message || 'Registration failed';
+
+        // Capacity reached: strictly refuse retry, do NOT cascade requests
+        if (errCode === 'CAPACITY_REACHED') {
+          registrationPaymentRef.current = null;
+          setSubmitError(
+            'This sub-event has reached its maximum registration capacity. No additional slots are available.'
+          );
+          setStep('REVIEW');
+          return;
+        }
+
+        // Already registered / duplicate participant
+        if (errCode === 'ALREADY_REGISTERED' || errCode === 'MEMBER_ALREADY_REGISTERED') {
+          if (user?.id && subEvent?.id) {
+            const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+            if (committedReg) {
+              registrationPaymentRef.current = null;
+              const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+              const normalized = normalizeRegistrationResponse(committedReg, {
+                mode,
+                teamName: t?.team_name || teamName,
+                isFreeEvent,
+              });
+              setRegistrationResult(normalized);
+              setStep('CONFIRMED');
+              await discardDraftRef.current?.();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+          }
+          registrationPaymentRef.current = null;
+          setIsAlreadyRegistered(true);
+          setConflictMessage(errMsg || 'You or one of your team members are already registered for this event.');
+          setSubmitError(null);
+          setStep('REVIEW');
+          return;
+        }
+
+        // Other permanent validation / authorization errors
+        registrationPaymentRef.current = null;
+        setSubmitError(errMsg);
+        setStep('REVIEW');
+        return;
+      }
+
+      // 3. Ambiguous Network Failure or Timeout (rpcErr encountered)
+      // Check whether the first operation already committed before retrying!
+      if (user?.id && subEvent?.id) {
+        const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+        if (committedReg) {
+          registrationPaymentRef.current = null;
+          const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+          const normalized = normalizeRegistrationResponse(committedReg, {
             mode,
-            teamName,
+            teamName: t?.team_name || teamName,
             isFreeEvent,
           });
-        } else {
-          funcErr = fallbackRes.error || (rpcData?.success === false ? { message: rpcData.message, code: rpcData.code } : rpcErr);
+          setRegistrationResult(normalized);
+          setStep('CONFIRMED');
+          await discardDraftRef.current?.();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
         }
       }
 
-      if (funcErr) {
-        let msg = 'Registration failed';
-        let isConflict = false;
+      // Determine if error is permanent (e.g. auth expired, permission denied)
+      const errText = rpcErr?.message || '';
+      const isPermanent =
+        rpcErr?.code === '42501' ||
+        errText.includes('JWT') ||
+        errText.includes('Authentication') ||
+        errText.includes('permission denied');
 
-        if (funcErr.status === 409 || funcErr.code === 'ALREADY_REGISTERED' || funcErr.code === 'MEMBER_ALREADY_REGISTERED') {
-          isConflict = true;
+      if (isPermanent) {
+        registrationPaymentRef.current = null;
+        setSubmitError(errText || 'Permission denied or authentication session expired.');
+        setStep('REVIEW');
+        return;
+      }
+
+      // Transient failure: Bounded retry (max 1 retry) with exponential backoff & jitter
+      const retryJitterMs = 1000 + Math.floor(Math.random() * 800);
+      await new Promise((resolve) => setTimeout(resolve, retryJitterMs));
+
+      try {
+        const retryRes = await supabase.rpc('student_register_atomic', {
+          p_sub_event_id: payload.sub_event_id,
+          p_mode: payload.mode,
+          p_team_name: payload.team_name,
+          p_team_members: payload.team_members,
+          p_uploaded_documents: payload.uploaded_documents,
+          p_payment_method: payload.payment_method,
+          p_payment_reference: payload.payment_reference,
+        });
+
+        if (!retryRes.error && retryRes.data && retryRes.data.success !== false) {
+          const result = normalizeRegistrationResponse(retryRes.data, {
+            mode,
+            teamName,
+            isFreeEvent,
+            createdMembers: retryRes.data.members,
+          });
+          registrationPaymentRef.current = null;
+          setRegistrationResult(result);
+          setStep('CONFIRMED');
+          await discardDraftRef.current?.();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
         }
 
-        if (funcErr.context && typeof funcErr.context.json === 'function') {
-          try {
-            const body = await funcErr.context.json();
-            if (body?.error?.message) msg = body.error.message;
-            if (body?.error?.code === 'CONFLICT' || body?.error?.code === 'ALREADY_REGISTERED' || body?.error?.code === 'MEMBER_ALREADY_REGISTERED') {
-              isConflict = true;
-            }
-          } catch {
-            // ignore
+        if (retryRes.data && retryRes.data.success === false) {
+          if (retryRes.data.code === 'CAPACITY_REACHED') {
+            registrationPaymentRef.current = null;
+            setSubmitError('This sub-event has reached its maximum registration capacity.');
+            setStep('REVIEW');
+            return;
           }
-        } else if (funcErr.message) {
-          msg = funcErr.message;
-        }
-
-        if (
-          isConflict ||
-          msg.toLowerCase().includes('already registered') ||
-          msg.toLowerCase().includes('conflict') ||
-          msg.toLowerCase().includes('duplicate')
-        ) {
-          // If the leader is already registered in DB, fetch authoritative record and show status
-          if (user?.id && subEvent?.id) {
-            try {
-              const { data: verifiedReg } = await supabase
-                .from('registrations')
-                .select(`
-                  id,
-                  status,
-                  created_at,
-                  teams (
-                    id,
-                    team_name,
-                    team_members (*)
-                  ),
-                  payments (*)
-                `)
-                .eq('sub_event_id', subEvent.id)
-                .eq('leader_id', user.id)
-                .neq('status', 'CANCELLED')
-                .maybeSingle();
-
-              if (verifiedReg) {
-                const t = Array.isArray(verifiedReg.teams) ? verifiedReg.teams[0] : verifiedReg.teams;
-                const normalized = normalizeRegistrationResponse(verifiedReg, {
+          if (retryRes.data.code === 'ALREADY_REGISTERED' || retryRes.data.code === 'MEMBER_ALREADY_REGISTERED') {
+            if (user?.id && subEvent?.id) {
+              const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+              if (committedReg) {
+                registrationPaymentRef.current = null;
+                const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+                const normalized = normalizeRegistrationResponse(committedReg, {
                   mode,
                   teamName: t?.team_name || teamName,
                   isFreeEvent,
                 });
-
                 setRegistrationResult(normalized);
                 setStep('CONFIRMED');
                 await discardDraftRef.current?.();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 return;
               }
-            } catch (err) {
-              console.warn('[SubEventRegister] Failed to fetch existing reg on conflict:', err);
             }
+            registrationPaymentRef.current = null;
+            setIsAlreadyRegistered(true);
+            setConflictMessage(retryRes.data.message || 'You are already registered for this event.');
+            setSubmitError(null);
+            setStep('REVIEW');
+            return;
           }
+        }
+      } catch (retryNetErr) {
+        console.warn('[SubEventRegister] Retry network error:', retryNetErr);
+      }
 
-          setIsAlreadyRegistered(true);
-          setConflictMessage(msg.includes('already registered') ? msg : 'You are already registered for this event.');
-          setSubmitError(null);
-          setStep('REVIEW');
+      // Post-retry verification probe
+      if (user?.id && subEvent?.id) {
+        const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+        if (committedReg) {
+          registrationPaymentRef.current = null;
+          const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+          const normalized = normalizeRegistrationResponse(committedReg, {
+            mode,
+            teamName: t?.team_name || teamName,
+            isFreeEvent,
+          });
+          setRegistrationResult(normalized);
+          setStep('CONFIRMED');
+          await discardDraftRef.current?.();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
         }
-
-        throw new Error(msg);
       }
 
-      if (!result) {
-        throw new Error('Registration response was invalid');
-      }
-
-      setRegistrationResult(result);
-      setStep('CONFIRMED');
-      // Final backend transaction succeeded: safely delete draft
-      await discardDraftRef.current?.();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // Outcome remains unknown after bounded retry and verification probe
+      // Display clear pending/verification state and allow safe check
+      setIsRegistrationPendingVerification(true);
+      setSubmitError(
+        'Server traffic is unusually heavy. Your registration request was sent, but confirmation has not yet arrived. Please click "Check Status Now" below.'
+      );
+      setStep('REVIEW');
     } catch (err: any) {
-      console.error('Registration submission failed:', err);
-      const msg = err.message || 'An unexpected error occurred during registration.';
-      const isConflict = msg.toLowerCase().includes('already registered') || msg.toLowerCase().includes('conflict');
-      if (isConflict) {
-        // If leader already registered in DB, fetch authoritative record and show status
-        if (user?.id && subEvent?.id) {
-          try {
-            const { data: verifiedReg } = await supabase
-              .from('registrations')
-              .select(`
-                id,
-                status,
-                created_at,
-                teams (
-                  id,
-                  team_name,
-                  team_members (*)
-                ),
-                payments (*)
-              `)
-              .eq('sub_event_id', subEvent.id)
-              .eq('leader_id', user.id)
-              .neq('status', 'CANCELLED')
-              .maybeSingle();
-
-            if (verifiedReg) {
-              const t = Array.isArray(verifiedReg.teams) ? verifiedReg.teams[0] : verifiedReg.teams;
-              const normalized = normalizeRegistrationResponse(verifiedReg, {
-                mode,
-                teamName: t?.team_name || teamName,
-                isFreeEvent,
-              });
-
-              setRegistrationResult(normalized);
-              setStep('CONFIRMED');
-              await discardDraftRef.current?.();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
-            }
-          } catch (fetchErr) {
-            console.warn('[SubEventRegister] Verification check on conflict error:', fetchErr);
-          }
+      console.error('Registration submission error:', err);
+      // Final fallback verification
+      if (user?.id && subEvent?.id) {
+        const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
+        if (committedReg) {
+          registrationPaymentRef.current = null;
+          const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
+          const normalized = normalizeRegistrationResponse(committedReg, {
+            mode,
+            teamName: t?.team_name || teamName,
+            isFreeEvent,
+          });
+          setRegistrationResult(normalized);
+          setStep('CONFIRMED');
+          await discardDraftRef.current?.();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
         }
-
-        setIsAlreadyRegistered(true);
-        setConflictMessage(msg.includes('already registered') ? msg : 'You are already registered for this event.');
-        setSubmitError(null);
-        setStep('REVIEW');
-      } else {
-        // Prevent false registration failure: Check if registration actually succeeded in database despite network timeout
-        try {
-          if (user?.id && subEvent?.id) {
-            const { data: verifiedReg } = await supabase
-              .from('registrations')
-              .select(`
-                id,
-                status,
-                created_at,
-                teams (
-                  id,
-                  team_name,
-                  team_members (*)
-                ),
-                payments (*)
-              `)
-              .eq('sub_event_id', subEvent.id)
-              .eq('leader_id', user.id)
-              .neq('status', 'CANCELLED')
-              .maybeSingle();
-
-            if (verifiedReg) {
-              console.log('[SubEventRegister] Registration verified in DB despite network timeout:', verifiedReg.id);
-              const t = Array.isArray(verifiedReg.teams) ? verifiedReg.teams[0] : verifiedReg.teams;
-              const normalized = normalizeRegistrationResponse(verifiedReg, {
-                mode,
-                teamName: t?.team_name || teamName,
-                isFreeEvent,
-              });
-
-              setRegistrationResult(normalized);
-              setStep('CONFIRMED');
-              await discardDraftRef.current?.();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
-            }
-          }
-        } catch (verifyErr) {
-          console.warn('[SubEventRegister] Verification check notice:', verifyErr);
-        }
-
-        setSubmitError(msg);
-        setStep('DETAILS');
       }
+      setSubmitError(err.message || 'An unexpected error occurred during registration.');
+      setStep('REVIEW');
     } finally {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
@@ -1348,6 +1433,29 @@ export function SubEventRegister() {
               </span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Registration Pending Verification Banner */}
+      {isRegistrationPendingVerification && (
+        <div className="p-5 bg-amber-50 border-2 border-amber-300 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-amber-900 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-6 w-6 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="font-extrabold text-sm text-amber-950">Registration Confirmation Pending</h4>
+              <p className="text-amber-800 leading-relaxed text-xs">
+                Your registration was sent to the server, but network congestion delayed the confirmation response. Your slot may already be reserved. Please verify status before submitting again.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleManualCheckRegistrationStatus}
+            disabled={isVerifyingReg}
+            className="w-full sm:w-auto px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-xs shadow-xs transition shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {isVerifyingReg ? 'Verifying Status...' : 'Check Status Now'}
+          </button>
         </div>
       )}
 

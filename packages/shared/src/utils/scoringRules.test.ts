@@ -189,11 +189,11 @@ describe('Server-Authoritative Dynamic Scoring & Leaderboard Rules', () => {
       const resC = evaluateAnswer(ansC, sampleQuestion);
       const resD = evaluateAnswer(ansD, sampleQuestion);
 
-      // 1. Verify exact EOS score outputs
-      expect(resA.eosPoints).toBe(967);
-      expect(resB.eosPoints).toBe(833);
+      // 1. Verify exact EOS score outputs (speed points removed = 0)
+      expect(resA.eosPoints).toBe(0);
+      expect(resB.eosPoints).toBe(0);
       expect(resC.eosPoints).toBe(0);
-      expect(resD.eosPoints).toBe(667);
+      expect(resD.eosPoints).toBe(0);
 
       // 2. Verify academic question marks remain separately correct and unchanged (10 points each for correct, 0 for incorrect)
       expect(resA.pointsAwarded).toBe(10);
@@ -259,10 +259,10 @@ describe('Server-Authoritative Dynamic Scoring & Leaderboard Rules', () => {
       const reversedEvaluation = [ansD, ansC, ansB, ansA].map((ans) =>
         evaluateAnswer(ans, sampleQuestion)
       );
-      expect(reversedEvaluation[0].eosPoints).toBe(667); // D is still 667
-      expect(reversedEvaluation[1].eosPoints).toBe(0); // C is still 0
-      expect(reversedEvaluation[2].eosPoints).toBe(833); // B is still 833
-      expect(reversedEvaluation[3].eosPoints).toBe(967); // A is still 967
+      expect(reversedEvaluation[0].eosPoints).toBe(0);
+      expect(reversedEvaluation[1].eosPoints).toBe(0);
+      expect(reversedEvaluation[2].eosPoints).toBe(0);
+      expect(reversedEvaluation[3].eosPoints).toBe(0);
     });
   });
 
@@ -283,7 +283,8 @@ describe('Server-Authoritative Dynamic Scoring & Leaderboard Rules', () => {
       };
 
       const res1 = evaluateAnswer(answer1, sampleQuestion);
-      expect(res1.eosPoints).toBe(917);
+      expect(res1.eosPoints).toBe(0);
+      expect(res1.pointsAwarded).toBe(10);
 
       // Re-saving the identical option (e.g. page refresh, network reconnection at 25s)
       // Database policy preserves answered_at = originalSavedAt
@@ -294,7 +295,8 @@ describe('Server-Authoritative Dynamic Scoring & Leaderboard Rules', () => {
       };
 
       const res2 = evaluateAnswer(reSavedAnswer, sampleQuestion);
-      expect(res2.eosPoints).toBe(917);
+      expect(res2.eosPoints).toBe(0);
+      expect(res2.pointsAwarded).toBe(10);
       expect(res2.responseTimeSeconds).toBe(5);
     });
 
@@ -331,9 +333,7 @@ describe('Server-Authoritative Dynamic Scoring & Leaderboard Rules', () => {
 
       const res2 = evaluateAnswer(changedChoice, sampleQuestion);
       expect(res2.isCorrect).toBe(true);
-      // Scored at the actual time the correct answer was selected (15s): 750 points
-      // Candidate cannot claim 1s response time from their previous wrong choice!
-      expect(res2.eosPoints).toBe(750);
+      expect(res2.eosPoints).toBe(0);
       expect(res2.pointsAwarded).toBe(10);
     });
   });

@@ -72,6 +72,8 @@ export async function cleanupSessionNotifications(
           }
         }
 
+        let isRpcMissingFromSchema = false;
+
         // Strategy A: Authoritative Security-Definer RPC
         try {
           const { data, error } = await supabase.rpc('clear_user_session_notifications', {
@@ -85,12 +87,52 @@ export async function cleanupSessionNotifications(
               source: 'rpc',
             };
           }
-        } catch {
-          // RPC invocation threw (e.g. function not deployed yet); fall through to fallback
+
+          if (error) {
+            const errCode = (error as any).code;
+            const errStatus = (error as any).status;
+            const errMsg = error.message || '';
+            if (
+              errCode === 'PGRST202' ||
+              errStatus === 404 ||
+              errMsg.includes('schema cache') ||
+              errMsg.includes('Could not find the function') ||
+              errMsg.includes('does not exist')
+            ) {
+              isRpcMissingFromSchema = true;
+              console.warn(
+                '[notificationCleanup] clear_user_session_notifications RPC not found in schema cache. Migration 135 pending. Skipping direct DELETE fallback to prevent 403 Forbidden.'
+              );
+              return {
+                success: false,
+                deletedCount: 0,
+                error: 'clear_user_session_notifications RPC not found in schema cache (migration 135 pending)',
+                source: 'noop',
+              };
+            }
+          }
+        } catch (rpcEx: any) {
+          const msg = rpcEx?.message || '';
+          if (
+            msg.includes('schema cache') ||
+            msg.includes('Could not find the function') ||
+            msg.includes('does not exist')
+          ) {
+            isRpcMissingFromSchema = true;
+            console.warn(
+              '[notificationCleanup] clear_user_session_notifications RPC exception indicates missing function. Skipping direct DELETE fallback.'
+            );
+            return {
+              success: false,
+              deletedCount: 0,
+              error: 'clear_user_session_notifications RPC not found in schema cache',
+              source: 'noop',
+            };
+          }
         }
 
         // Strategy B: Fallback Direct Scoped Delete (User only, coordinator requires RPC token)
-        if (userId) {
+        if (userId && !isRpcMissingFromSchema) {
           try {
             const { error: deleteError, count } = await supabase
               .from('notifications')
@@ -104,11 +146,27 @@ export async function cleanupSessionNotifications(
                 source: 'direct_delete',
               };
             }
-          } catch (deleteEx) {
+
+            console.warn(
+              '[notificationCleanup] Direct delete fallback returned error:',
+              deleteError.message || deleteError
+            );
             return {
               success: false,
               deletedCount: 0,
-              error: (deleteEx as Error)?.message || 'Direct delete failed',
+              error: deleteError.message || 'Direct delete failed',
+              source: 'direct_delete',
+            };
+          } catch (deleteEx: any) {
+            console.warn(
+              '[notificationCleanup] Direct delete fallback threw exception:',
+              deleteEx?.message || deleteEx
+            );
+            return {
+              success: false,
+              deletedCount: 0,
+              error: deleteEx?.message || 'Direct delete failed',
+              source: 'direct_delete',
             };
           }
         }

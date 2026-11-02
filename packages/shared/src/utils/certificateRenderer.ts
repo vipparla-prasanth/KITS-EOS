@@ -666,7 +666,7 @@ export async function renderCertificateToCanvas(options: CertificateRenderOption
     podiumBadgeY = titleLine2Y + 34;
     ctx.fillStyle = '#003366';
     ctx.font = '800 22px "Montserrat", "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('1ST PLACE \u2022 WINNER', width / 2, podiumBadgeY);
+    ctx.fillText('1ST PLACE • WINNER', width / 2, podiumBadgeY);
   } else if (isRunner) {
     ctx.fillStyle = '#C8102E';
     ctx.font = 'bold 32px "Cinzel", "Montserrat", sans-serif';
@@ -677,7 +677,7 @@ export async function renderCertificateToCanvas(options: CertificateRenderOption
     podiumBadgeY = titleLine2Y + 34;
     ctx.fillStyle = '#003366';
     ctx.font = '800 22px "Montserrat", "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('2ND PLACE \u2022 RUNNER-UP', width / 2, podiumBadgeY);
+    ctx.fillText('2ND PLACE • RUNNER-UP', width / 2, podiumBadgeY);
   } else if (isThird) {
     ctx.fillStyle = '#C8102E';
     ctx.font = 'bold 32px "Cinzel", "Montserrat", sans-serif';

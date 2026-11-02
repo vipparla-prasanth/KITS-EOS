@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { PodiumEntry } from './KahootPodium';
+import { getPedestalConfig, type PodiumEntry } from './KahootPodium';
 
 describe('Kahoot Podium Layout & Hierarchy Logic', () => {
   it('correctly maps 1 participant to a single centered Gold podium', () => {
@@ -121,5 +121,38 @@ describe('Kahoot Podium Layout & Hierarchy Logic', () => {
 
     expect(isTie1_2).toBe(true);
     expect(isTie2_3).toBe(false);
+  });
+
+  describe('Remediation: Tied Podium Presentation (DEF-02, DEF-06)', () => {
+    it('assigns equal Gold pedestal configuration to multiple candidates sharing 1st place', () => {
+      const configRank1A = getPedestalConfig(1);
+      const configRank1B = getPedestalConfig(1);
+
+      expect(configRank1A.place).toBe('GOLD');
+      expect(configRank1B.place).toBe('GOLD');
+      expect(configRank1A.heightClass).toBe('h-64 sm:h-76');
+      expect(configRank1B.heightClass).toBe('h-64 sm:h-76');
+      expect(configRank1A.delayClass).toBe('animate-podium-first');
+      expect(configRank1B.delayClass).toBe('animate-podium-first');
+    });
+
+    it('assigns Bronze pedestal configuration to rank 3 following tied 1st place winners without a Silver pedestal', () => {
+      const configRank3 = getPedestalConfig(3);
+
+      expect(configRank3.place).toBe('BRONZE');
+      expect(configRank3.heightClass).toBe('h-36 sm:h-44');
+      expect(configRank3.delayClass).toBe('animate-podium-third');
+    });
+
+    it('never assigns Silver pedestal to candidates tied for 1st place', () => {
+      const candidates = [
+        { rank: 1, student_name: 'Winner A', score: 100 },
+        { rank: 1, student_name: 'Winner B', score: 100 },
+      ];
+
+      const configs = candidates.map((c) => getPedestalConfig(c.rank));
+      expect(configs.every((cfg) => cfg.place === 'GOLD')).toBe(true);
+      expect(configs.some((cfg) => cfg.place === 'SILVER')).toBe(false);
+    });
   });
 });

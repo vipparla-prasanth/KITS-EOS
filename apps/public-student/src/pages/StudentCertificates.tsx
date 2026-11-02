@@ -38,15 +38,13 @@ import {
   downloadCertificateAsPdf,
   generateCertificateQrDataUrl
 } from '../utils/credentialExport';
-
-
 import { DownloadButton } from '../components/ui/DownloadButton';
 import { StudentPublishedResults } from '../components/certificates/StudentPublishedResults';
 
 export interface StudentCertificateItem {
   id: string;
   certificateCode: string;
-  type: 'WINNER' | 'RUNNER' | 'THIRD_PLACE' | 'PARTICIPANT';
+  type: 'WINNER' | 'RUNNER' | 'THIRD_PLACE' | 'PARTICIPANT' | string;
   status: 'LOCKED' | 'UNLOCKED' | 'REVOKED';
   issuedAt: string | null;
   subEventId: string;

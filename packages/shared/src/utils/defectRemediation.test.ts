@@ -168,12 +168,12 @@ describe('DEFECT-EOS-ASM-001: Assessment Scoring & Row Existence Logic', () => {
   });
 
   describe('EOS Points Integration with Correctness', () => {
-    it('calculates expected EOS points based on response times for correct answers', () => {
-      // Formula: ROUND(1000 * MAX(0, 1 - (response_time / (2 * time_limit))))
-      expect(calculateDynamicEosPoints(true, 2, 30)).toBe(967);
-      expect(calculateDynamicEosPoints(true, 10, 30)).toBe(833);
-      expect(calculateDynamicEosPoints(true, 20, 30)).toBe(667);
-      expect(calculateDynamicEosPoints(true, 30, 30)).toBe(500);
+    it('returns 0 EOS points for all answers regardless of response time (feature removed)', () => {
+      // EOS Speed points are completely removed and disabled
+      expect(calculateDynamicEosPoints(true, 2, 30)).toBe(0);
+      expect(calculateDynamicEosPoints(true, 10, 30)).toBe(0);
+      expect(calculateDynamicEosPoints(true, 20, 30)).toBe(0);
+      expect(calculateDynamicEosPoints(true, 30, 30)).toBe(0);
     });
 
     it('awards exactly 0 EOS points for incorrect or unanswered questions regardless of speed', () => {

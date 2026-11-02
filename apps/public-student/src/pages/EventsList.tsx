@@ -225,16 +225,16 @@ export function EventsList() {
                     to={`/events/${event.id}`}
                     onMouseEnter={prefetchEventDetails}
                     onFocus={prefetchEventDetails}
-                    className="h-48 w-full relative overflow-hidden bg-gray-100 block"
+                    className="h-48 sm:h-52 w-full relative overflow-hidden bg-slate-950 block border-b border-gray-100"
                     title={`View ${event.name} details`}
                   >
                     <EventBannerImage
                       bannerPath={event.banner_path}
                       eventName={event.name}
-                      className={`w-full h-full ${isCompleted ? 'grayscale contrast-90' : ''}`}
-                      imageClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className={`w-full h-full flex items-center justify-center ${isCompleted ? 'grayscale contrast-90' : ''}`}
+                      imageClassName="w-full h-full object-contain object-center"
                     />
-                    <div className="absolute top-3 left-3 z-20">
+                    <div className="absolute top-3 left-3 z-20 pointer-events-none">
                       <span
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${badgeTheme.bg} ${badgeTheme.text} ${badgeTheme.border}`}
                       >
@@ -244,7 +244,7 @@ export function EventsList() {
                         {badgeTheme.label}
                       </span>
                     </div>
-                    <div className="absolute top-3 right-3 z-20">
+                    <div className="absolute top-3 right-3 z-20 pointer-events-none">
                       <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-gray-900/80 backdrop-blur-md text-white shadow-2xs">
                         Flagship
                       </span>

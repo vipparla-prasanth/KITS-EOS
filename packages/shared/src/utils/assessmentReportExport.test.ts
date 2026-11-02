@@ -90,27 +90,27 @@ describe('assessmentReportExport: CSV Generator', () => {
     expect(csv).toContain('Academic Marks Earned');
     expect(csv).toContain('Maximum Marks');
     expect(csv).toContain('Academic Percentage (%)');
-    expect(csv).toContain('EOS Speed Points');
+    expect(csv).not.toContain('EOS Speed Points');
     expect(csv).toContain('Correct Answers');
     expect(csv).toContain('Incorrect Answers');
     expect(csv).toContain('Unanswered Questions');
     expect(csv).toContain('Total Response Time (s)');
   });
 
-  it('keeps Academic Marks and EOS Points distinct in separate columns', () => {
+  it('exports purely Academic Marks without EOS Speed Points', () => {
     const report = getMockReportData(2);
     const csv = generateStudentPerformanceCsv(report);
 
     const lines = csv.split('\r\n');
     expect(lines.length).toBe(3); // Header + 2 data rows
 
-    // Candidate 1: academic_score = 95.00, eos_points = 980.00
+    // Candidate 1: academic_score = 95.00
     expect(lines[1]).toContain('"95.00"');
-    expect(lines[1]).toContain('"980.00"');
+    expect(lines[1]).not.toContain('"980.00"');
 
-    // Candidate 2: academic_score = 90.00, eos_points = 960.00
+    // Candidate 2: academic_score = 90.00
     expect(lines[2]).toContain('"90.00"');
-    expect(lines[2]).toContain('"960.00"');
+    expect(lines[2]).not.toContain('"960.00"');
   });
 
   it('preserves Telugu Unicode characters and commas inside fields without corruption', () => {

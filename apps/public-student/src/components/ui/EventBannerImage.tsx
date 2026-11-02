@@ -13,8 +13,8 @@ interface EventBannerImageProps {
 export function EventBannerImage({
   bannerPath,
   eventName,
-  className = 'w-full h-40 rounded-xl',
-  imageClassName = 'w-full h-full object-cover',
+  className = 'w-full h-48 rounded-xl',
+  imageClassName = 'w-full h-full object-contain object-center',
   priority = false,
 }: EventBannerImageProps) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -28,8 +28,7 @@ export function EventBannerImage({
   if (!sources || hasError) {
     return (
       <div 
-        className={`relative overflow-hidden flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-gray-900 to-kits-blue text-white p-6 text-center select-none border border-gray-800/60 ${className}`}
-        style={{ aspectRatio: '2.92 / 1' }}
+        className={`relative overflow-hidden flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-gray-900 to-kits-blue text-white p-6 text-center select-none border border-gray-200/80 ${className}`}
       >
         {/* Subtle geometric background decoration */}
         <div className="absolute top-0 right-0 -mt-6 -mr-6 w-28 h-28 bg-kits-red/20 rounded-full blur-2xl pointer-events-none" />
@@ -53,9 +52,17 @@ export function EventBannerImage({
 
   return (
     <div 
-      className={`relative overflow-hidden bg-gray-100 border border-gray-200/80 ${className}`}
-      style={{ aspectRatio: sources.aspectRatio }}
+      className={`relative overflow-hidden bg-slate-950 flex items-center justify-center select-none ${className}`}
     >
+      {/* Ambient backdrop matching banner colors to softly fill any letterbox empty space */}
+      <img
+        src={sources.fallbackSrc}
+        alt=""
+        aria-hidden="true"
+        className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-30 pointer-events-none select-none transition-opacity duration-500"
+      />
+      <div className="absolute inset-0 bg-slate-950/40 pointer-events-none" />
+
       {/* Loading Skeleton Placeholder */}
       {isLoading && (
         <div 
@@ -64,7 +71,7 @@ export function EventBannerImage({
         />
       )}
 
-      <picture className="w-full h-full block">
+      <picture className="relative z-10 w-full h-full flex items-center justify-center">
         {sources.avifSrcSet && (
           <source 
             type="image/avif" 
@@ -85,18 +92,16 @@ export function EventBannerImage({
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
-          width={sources.width}
-          height={sources.height}
-          style={{ aspectRatio: sources.aspectRatio }}
           onLoad={() => setIsLoading(false)}
           onError={() => {
             console.warn(`[EventBannerImage] Failed to load banner for "${eventName}" from URL:`, sources.fallbackSrc);
             setHasError(true);
             setIsLoading(false);
           }}
-          className={`${imageClassName} transition-all duration-300 ${
-            isLoading ? 'opacity-0 scale-[1.01]' : 'opacity-100 scale-100'
+          className={`${imageClassName} transition-opacity duration-300 ${
+            isLoading ? 'opacity-0' : 'opacity-100'
           }`}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
         />
       </picture>
     </div>

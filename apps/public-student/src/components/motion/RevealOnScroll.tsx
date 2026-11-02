@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 
 interface RevealOnScrollProps {
   children: React.ReactNode;
@@ -16,11 +16,30 @@ export function RevealOnScroll({
   direction = 'up',
 }: RevealOnScrollProps) {
   const [isVisible, setIsVisible] = useState(false);
+  const [isImmediate, setIsImmediate] = useState(false);
   const domRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    // If IntersectionObserver is not supported or reduced motion is preferred, show immediately
-    if (typeof window === 'undefined' || !('IntersectionObserver' in window)) {
+  useLayoutEffect(() => {
+    // If running in SSR or window is undefined
+    if (typeof window === 'undefined') return;
+
+    const currentRef = domRef.current;
+    if (!currentRef) return;
+
+    // Fast check: If element is already in the initial viewport (above the fold),
+    // reveal immediately with zero delay/transition to optimize LCP.
+    const rect = currentRef.getBoundingClientRect();
+    const inInitialViewport =
+      rect.top < (window.innerHeight || document.documentElement.clientHeight) && rect.bottom > 0;
+
+    if (inInitialViewport) {
+      setIsImmediate(true);
+      setIsVisible(true);
+      return;
+    }
+
+    // If IntersectionObserver is not supported, show immediately
+    if (!('IntersectionObserver' in window)) {
       setIsVisible(true);
       return;
     }
@@ -30,9 +49,6 @@ export function RevealOnScroll({
       setIsVisible(true);
       return;
     }
-
-    const currentRef = domRef.current;
-    if (!currentRef) return;
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -68,8 +84,10 @@ export function RevealOnScroll({
       style={{
         opacity: isVisible ? 1 : 0,
         transform: getTransform(),
-        transition: `opacity 480ms cubic-bezier(0.16, 1, 0.3, 1) ${delay}ms, transform 480ms cubic-bezier(0.16, 1, 0.3, 1) ${delay}ms`,
-        willChange: 'opacity, transform',
+        transition: isImmediate
+          ? 'none'
+          : `opacity 480ms cubic-bezier(0.16, 1, 0.3, 1) ${delay}ms, transform 480ms cubic-bezier(0.16, 1, 0.3, 1) ${delay}ms`,
+        willChange: isImmediate ? undefined : 'opacity, transform',
       }}
     >
       {children}

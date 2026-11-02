@@ -173,6 +173,7 @@ export function EventDetails() {
 
   const effectiveEventStatus = resolveEffectiveEventStatus(event, now);
   const eventBadgeTheme = getLifecycleBadgeTheme(effectiveEventStatus);
+  const isEventOngoing = effectiveEventStatus === 'ONGOING';
   const isEventCompleted = effectiveEventStatus === 'COMPLETED';
 
   return (
@@ -200,36 +201,22 @@ export function EventDetails() {
       </div>
 
       {/* Main Event Hero Banner */}
-      <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-sm">
+      <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-2xs">
         {event.banner_path ? (
-          <div className="h-64 sm:h-80 w-full relative overflow-hidden bg-gray-900">
-            <EventBannerImage
-              bannerPath={event.banner_path}
-              eventName={event.name}
-              priority={true}
-              className={`w-full h-full ${isEventCompleted ? 'grayscale contrast-90' : ''}`}
-              imageClassName="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
-            <div className="absolute bottom-6 left-6 sm:left-8 right-6 text-white space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white shadow">
-                  Flagship Event
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${eventBadgeTheme.bg} ${eventBadgeTheme.text} ${eventBadgeTheme.border}`}
-                >
-                  {eventBadgeTheme.indicatorDot && (
-                    <span className={`h-1.5 w-1.5 rounded-full ${eventBadgeTheme.indicatorDot}`} />
-                  )}
-                  {eventBadgeTheme.label}
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-4xl font-black tracking-tight">{event.name}</h1>
+          <div className="w-full relative overflow-hidden bg-slate-950 flex items-center justify-center border-b border-gray-200">
+            {/* Full-image container with responsive height preserving full original aspect ratio without any cropping */}
+            <div className="w-full h-64 sm:h-80 md:h-96 lg:h-[440px] relative flex items-center justify-center p-2 sm:p-4">
+              <EventBannerImage
+                bannerPath={event.banner_path}
+                eventName={event.name}
+                priority={true}
+                className={`w-full h-full flex items-center justify-center ${isEventCompleted ? 'grayscale contrast-90' : ''}`}
+                imageClassName="w-full h-full object-contain object-center"
+              />
             </div>
           </div>
         ) : (
-          <div className="bg-gradient-to-r from-gray-900 to-gray-800 p-8 text-white space-y-2">
+          <div className="bg-gradient-to-r from-gray-900 via-slate-900 to-kits-blue p-6 sm:p-8 text-white space-y-3 border-b border-gray-200">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white shadow">
                 Flagship Event
@@ -248,6 +235,32 @@ export function EventDetails() {
         )}
 
         <div className="p-6 sm:p-8 space-y-6">
+          {/* Header with Title and Badges - completely separate from the banner so NO banner content is covered */}
+          {event.banner_path && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-5">
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap mb-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest bg-kits-red text-white shadow-2xs">
+                    Flagship Event
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${eventBadgeTheme.bg} ${eventBadgeTheme.text} ${eventBadgeTheme.border}`}
+                  >
+                    {eventBadgeTheme.indicatorDot && (
+                      <span className={`h-1.5 w-1.5 rounded-full ${eventBadgeTheme.indicatorDot}`} />
+                    )}
+                    {eventBadgeTheme.label}
+                  </span>
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isEventOngoing ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (isEventCompleted ? 'bg-gray-100 text-gray-600 border-gray-200' : 'bg-blue-50 text-kits-blue border-blue-200')}`}>
+                    {isEventOngoing ? 'LIVE NOW' : (isEventCompleted ? 'CONCLUDED' : 'UPCOMING')}
+                  </span>
+                </div>
+                <h1 className="text-2xl sm:text-4xl font-black text-gray-900 tracking-tight">
+                  {event.name}
+                </h1>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="md:col-span-2 space-y-4">
               <div className="space-y-3">

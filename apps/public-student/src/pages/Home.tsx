@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { 
@@ -39,9 +39,48 @@ interface EventSummary {
   manual_status?: EventLifecycleStatus | null;
 }
 
+const HOMEPAGE_EVENTS_CACHE_KEY = 'kits_homepage_active_events_cache_v1';
+const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+interface CachedEventsPayload {
+  timestamp: number;
+  data: EventSummary[];
+}
+
+function getCachedEvents(): EventSummary[] | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = localStorage.getItem(HOMEPAGE_EVENTS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed: CachedEventsPayload = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.data) && parsed.data.length > 0) {
+      if (Date.now() - parsed.timestamp < CACHE_MAX_AGE_MS) {
+        return parsed.data;
+      }
+    }
+  } catch {
+    // Ignore cache read failures
+  }
+  return null;
+}
+
+function setCachedEvents(data: EventSummary[]): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const payload: CachedEventsPayload = {
+      timestamp: Date.now(),
+      data,
+    };
+    localStorage.setItem(HOMEPAGE_EVENTS_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota or private-browsing errors
+  }
+}
+
 export function Home() {
-  const [events, setEvents] = useState<EventSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = useRef(getCachedEvents()).current;
+  const [events, setEvents] = useState<EventSummary[]>(() => initialCached || []);
+  const [loading, setLoading] = useState(() => !initialCached || initialCached.length === 0);
   const [now, setNow] = useState<number>(Date.now());
 
   // Periodic lightweight re-evaluation of automatic lifecycle (every 30s)
@@ -51,6 +90,7 @@ export function Home() {
   }, []);
 
   useEffect(() => {
+    let isMounted = true;
     async function fetchActiveEvents() {
       try {
         const { data, error } = await supabase
@@ -60,17 +100,23 @@ export function Home() {
           .order('start_date', { ascending: true })
           .limit(4);
 
-        if (!error && data) {
+        if (!error && data && isMounted) {
           setEvents(data as EventSummary[]);
+          setCachedEvents(data as EventSummary[]);
         }
       } catch (err) {
         console.error('Error loading events for homepage:', err);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     }
 
     fetchActiveEvents();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   return (
@@ -293,12 +339,12 @@ export function Home() {
                           bannerPath={ev.banner_path}
                           eventName={ev.name}
                           priority={idx === 0}
-                          className={`w-full h-44 sm:h-48 rounded-xl shadow-2xs overflow-hidden ${
+                          className={`w-full h-48 sm:h-52 rounded-xl shadow-2xs overflow-hidden flex items-center justify-center ${
                             isCompleted ? 'grayscale contrast-90' : ''
                           }`}
-                          imageClassName="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                          imageClassName="w-full h-full object-contain object-center"
                         />
-                        <div className="absolute top-2.5 right-2.5 z-10">
+                        <div className="absolute top-2.5 right-2.5 z-10 pointer-events-none">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-2xs ${badgeTheme.bg} ${badgeTheme.text} ${badgeTheme.border}`}
                           >

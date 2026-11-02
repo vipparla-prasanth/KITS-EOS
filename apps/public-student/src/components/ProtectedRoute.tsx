@@ -1,6 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { isSessionValid } from '@kits-eos/shared';
+import { isSessionValid, isValidSection } from '@kits-eos/shared';
 import { AccountSuspendedScreen } from './AccountSuspendedScreen';
 
 export function ProtectedRoute() {
@@ -24,8 +24,12 @@ export function ProtectedRoute() {
     return <AccountSuspendedScreen />;
   }
 
-  // If student profile has not been completed, enforce completion before entering protected student features
-  if (!profile) {
+  // If student profile has not been completed or section is missing, enforce completion before entering protected student features
+  const hasValidSection = Boolean(
+    profile && isValidSection(profile.section, profile.other_section)
+  );
+
+  if (!profile || !hasValidSection) {
     return <Navigate to="/complete-profile" replace />;
   }
 

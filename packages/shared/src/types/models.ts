@@ -283,6 +283,8 @@ export interface StudentProfile {
   college: string;
   department: string;
   branch?: string | null;
+  section?: string | null;
+  other_section?: string | null;
   other_department?: string | null;
   year_of_study: number;
   phone: string;
@@ -296,6 +298,7 @@ export interface StudentProfile {
   suspended_by?: string | null;
   deactivated_at?: string | null;
   scheduled_permanent_deletion_at?: string | null;
+  updated_at?: string;
   users?: {
     id: string;
     email: string;
@@ -422,8 +425,65 @@ export interface ResultSubmissionItem {
   result_edited_at?: string | null;
   result_edited_by?: string | null;
   result_edit_reason?: string | null;
+  ranks?: RankedResultGroup[];
   created_at?: string;
   updated_at?: string;
+}
+
+export type SubEventResultRevisionStatus =
+  | 'DRAFT'
+  | 'PENDING_ADMIN_APPROVAL'
+  | 'APPROVED'
+  | 'PUBLISHED'
+  | 'REJECTED'
+  | 'SUPERSEDED';
+
+export interface RankedRecipientItem {
+  id?: string;
+  rank: number;
+  rank_label: string;
+  team_id: string;
+  team_name: string;
+  is_team: boolean;
+  registration_id?: string;
+  leader_name?: string;
+  leader_roll?: string;
+  leader_college?: string;
+  leader_dept?: string;
+  leader_year?: number | string;
+  attended_members_count?: number;
+  total_members_count?: number;
+  members?: ResultSubmissionMemberInfo[];
+  notes?: string;
+}
+
+export interface RankedResultGroup {
+  rank: number;
+  rank_label: string;
+  recipients: RankedRecipientItem[];
+}
+
+export interface SubEventResultRevision {
+  id: string;
+  sub_event_id: string;
+  revision_number: number;
+  status: SubEventResultRevisionStatus;
+  is_current_published: boolean;
+  coordinator_id?: string | null;
+  coordinator_name?: string | null;
+  coordinator_username?: string | null;
+  created_by?: string | null;
+  reviewed_by?: string | null;
+  published_by?: string | null;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+  published_at?: string | null;
+  rejection_reason?: string | null;
+  edit_reason?: string | null;
+  ranks?: RankedResultGroup[];
+  recipients?: RankedRecipientItem[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ResultEligibleCandidate {
@@ -518,6 +578,9 @@ export interface Assessment {
   randomize_questions?: boolean;
   randomize_options?: boolean;
   speed_bonus_config?: SpeedBonusConfig;
+  eligible_year?: string | null;
+  eligible_department?: string | null;
+  eligible_section?: string | null;
   event_id?: string | null;
   sub_event_id?: string | null;
   passing_percentage: number;
@@ -543,6 +606,7 @@ export interface AssessmentRevisionQuestionData {
   question_type: QuestionType;
   points: number;
   time_limit_seconds?: number;
+  is_manual_timer?: boolean;
   sort_order: number;
   options?: AssessmentQuestionOption[];
   correct_boolean?: boolean | null;
@@ -615,6 +679,7 @@ export interface AssessmentQuestion {
   question_type: QuestionType;
   points: number;
   time_limit_seconds?: number;
+  is_manual_timer?: boolean;
   sort_order: number;
   options?: AssessmentQuestionOption[];
   correct_boolean?: boolean | null; // Available only in admin context via admin_get_assessment_questions
@@ -660,6 +725,8 @@ export interface AssessmentAttemptAnswer {
   response_time_seconds?: number | null;
   question_started_at?: string | null;
   answered_at: string;
+  client_revision?: number | null;
+  client_updated_at?: string | null;
 }
 
 export interface AssessmentAttemptViolation {
@@ -676,10 +743,14 @@ export interface AssessmentAttemptViolation {
 
 export interface LeaderboardEntry {
   rank: number;
+  is_tied?: boolean;
   student_name: string;
+  student_id?: string;
+  roll_number?: string;
   score?: number;
   total_score?: number;
   question_score?: number;
+  strike_count?: number;
   eos_points?: number;
   speed_bonus_score?: number;
   correct_answers_count?: number;
@@ -785,7 +856,75 @@ export interface AssessmentQuestionProgress {
   answered_count: number;
   total_attempts: number;
   participation_pct: number;
+  correct_count?: number;
+  wrong_count?: number;
+  skipped_count?: number;
+  correct_pct?: number;
+  wrong_pct?: number;
+  difficulty?: 'EASY' | 'MODERATE' | 'DIFFICULT' | 'INSUFFICIENT_ATTEMPTS';
+  options_distribution?: Array<{
+    option_id: string;
+    option_text: string;
+    sort_order: number;
+    selected_count: number;
+    selected_pct?: number;
+    is_correct?: boolean | null;
+  }>;
 }
+
+export interface QuestionResponseDetailStudent {
+  student_name: string;
+  roll_number: string;
+  college?: string;
+  department?: string;
+  selected_option_text?: string;
+  correct_answer_text?: string;
+  marks_awarded: number;
+}
+
+export interface QuestionResponseDetails {
+  question_id: string;
+  question_text: string;
+  points: number;
+  correct_responses: QuestionResponseDetailStudent[];
+  wrong_responses: QuestionResponseDetailStudent[];
+  skipped_responses: QuestionResponseDetailStudent[];
+}
+
+export interface StudentAssessmentDetailedReport {
+  student_name: string;
+  roll_number: string;
+  college: string;
+  department: string;
+  section?: string;
+  assessment_id: string;
+  assessment_title: string;
+  status: AttemptStatus;
+  started_at: string;
+  submitted_at?: string | null;
+  elapsed_seconds: number;
+  total_score: number;
+  question_points: number;
+  percentage: number;
+  rank: number | null;
+  is_tied?: boolean;
+  correct_count: number;
+  wrong_count: number;
+  skipped_count: number;
+  is_passed: boolean;
+  passing_percentage: number;
+  question_breakdown?: Array<{
+    question_id: string;
+    question_text: string;
+    question_type: QuestionType;
+    points: number;
+    selected_answer: string;
+    correct_answer?: string;
+    is_correct: boolean;
+    points_awarded: number;
+  }>;
+}
+
 
 export interface AssessmentLiveHostSnapshot {
   assessment: {
@@ -811,6 +950,7 @@ export interface AssessmentLiveHostSnapshot {
     terminated_count: number;
     not_started_count: number;
     completion_rate: number;
+    answers_released?: boolean;
   };
   participants: AssessmentLiveParticipant[];
   question_progress: AssessmentQuestionProgress[];
@@ -864,6 +1004,7 @@ export interface AssessmentReportStudent {
   max_score: number;
   academic_percentage: number;
   eos_points: number;
+  strike_count?: number;
   correct_count: number;
   incorrect_count: number;
   unanswered_count: number;
@@ -871,6 +1012,9 @@ export interface AssessmentReportStudent {
   started_at: string;
   submitted_at?: string | null;
   is_passed: boolean;
+  department?: string;
+  year_of_study?: string | number;
+  section?: string;
 }
 
 export interface AssessmentReportQuestionOption {

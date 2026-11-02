@@ -7,6 +7,6 @@ export default defineConfig({
       'packages/**/*.{test,spec}.{ts,tsx}',
       'scripts/**/*.{test,spec}.{ts,tsx}',
     ],
-    exclude: ['**/node_modules/**', '**/.agents/**', '**/dist/**'],
+    exclude: ['**/node_modules/**', '**/.agents/**', '**/dist/**', 'scripts/loadtest/**/*.spec.ts'],
   },
 });

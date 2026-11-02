@@ -1,12 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { PageHeader } from '../components/ui/PageHeader';
 import { LoadingState } from '../components/ui/LoadingState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { Link } from 'react-router-dom';
 import { 
-  Calendar, 
-  Users, 
   ClipboardList, 
   CreditCard, 
   CheckSquare, 
@@ -17,13 +14,48 @@ import {
   ArrowRight,
   TrendingUp,
   Plus,
-  BarChart3
+  BarChart3,
+  Filter,
+  Layers
 } from 'lucide-react';
 import type { DashboardMetrics, AuditLog } from '@kits-eos/shared/src/types/models';
 import { RevealOnScroll } from '../components/motion/RevealOnScroll';
 import { AdminOperationsHero } from '../components/dashboard/AdminOperationsHero';
+import { useAuth } from '../context/AuthContext';
+
+interface EventItem {
+  id: string;
+  name: string;
+}
+
+interface CategoryItem {
+  id: string;
+  name: string;
+  event_id: string;
+}
+
+interface SubEventItem {
+  id: string;
+  name: string;
+  category_id?: string | null;
+  event_id?: string | null;
+  is_free?: boolean;
+}
+
+interface DashboardRegRecord {
+  id: string;
+  sub_event_id: string;
+  status: string;
+  payment_status?: string | null;
+  payment_amount?: number | null;
+  has_attended?: boolean;
+  event_id?: string | null;
+  category_id?: string | null;
+}
 
 export function Dashboard() {
+  const { user } = useAuth();
+
   const [metrics, setMetrics] = useState<DashboardMetrics>({
     totalEvents: 0,
     totalCategories: 0,
@@ -39,8 +71,29 @@ export function Dashboard() {
   });
 
   const [recentLogs, setRecentLogs] = useState<AuditLog[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [subEvents, setSubEvents] = useState<SubEventItem[]>([]);
+  const [registrations, setRegistrations] = useState<DashboardRegRecord[]>([]);
+
+  // Filter States (Part C3)
+  const [selectedEventId, setSelectedEventId] = useState<string>('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [selectedSubEventId, setSelectedSubEventId] = useState<string>('ALL');
+  const [selectedPayStatus, setSelectedPayStatus] = useState<string>('ALL');
+  const [selectedAttendStatus, setSelectedAttendStatus] = useState<string>('ALL');
+
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Authoritative Admin Display Name (Google metadata / profile / fallback ADMIN)
+  const adminDisplayName = useMemo(() => {
+    const rawName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.user_metadata?.given_name;
+    if (rawName && typeof rawName === 'string' && rawName.trim().length > 0) {
+      return rawName.trim().toUpperCase();
+    }
+    return 'ADMIN';
+  }, [user]);
 
   useEffect(() => {
     async function loadDashboardData() {
@@ -48,30 +101,109 @@ export function Dashboard() {
         setIsLoading(true);
         setError(null);
 
-        // Fetch metrics authoritatively via canonical server-side RPC
-        const { data, error: rpcErr } = await supabase.rpc('admin_get_dashboard_metrics');
+        // Fetch canonical RPC metrics & hierarchy data in parallel
+        const [rpcRes, evRes, catRes, subRes, regsRes, attendRes] = await Promise.all([
+          supabase.rpc('admin_get_dashboard_metrics'),
+          supabase.from('events').select('id, name').neq('status', 'PERMANENTLY_DELETED').order('name'),
+          supabase.from('categories').select('id, name, event_id').neq('status', 'PERMANENTLY_DELETED').order('name'),
+          supabase.from('sub_events').select('id, name, category_id, event_id, is_free').neq('status', 'PERMANENTLY_DELETED').order('name'),
+          supabase.from('registrations').select(`
+            id,
+            sub_event_id,
+            status,
+            sub_events (
+              id,
+              event_id,
+              category_id,
+              is_free,
+              categories (
+                id,
+                event_id
+              )
+            ),
+            payments (
+              id,
+              amount,
+              status
+            ),
+            teams (
+              id,
+              team_members (
+                id
+              )
+            )
+          `),
+          supabase.from('attendance_records').select('sub_event_id, scanned_member_id')
+        ]);
 
-        if (rpcErr) throw rpcErr;
+        if (rpcRes.error) throw rpcRes.error;
 
-        if (data) {
+        if (rpcRes.data) {
           setMetrics({
-            totalEvents: data.totalEvents || 0,
-            totalCategories: data.totalCategories || 0,
-            totalSubEvents: data.totalSubEvents || 0,
-            totalCoordinators: data.totalCoordinators ?? 0,
-            totalRegistrations: data.totalRegistrations || 0,
-            confirmedRegistrations: data.confirmedRegistrations || 0,
-            totalRevenue: Number(data.totalRevenue) || 0,
-            totalAttendance: data.totalAttendance || 0,
-            totalCertificates: data.totalCertificates || 0,
-            totalFeedback: data.totalFeedback || 0,
-            openComplaints: data.openComplaints || 0,
+            totalEvents: rpcRes.data.totalEvents || 0,
+            totalCategories: rpcRes.data.totalCategories || 0,
+            totalSubEvents: rpcRes.data.totalSubEvents || 0,
+            totalCoordinators: rpcRes.data.totalCoordinators ?? 0,
+            totalRegistrations: rpcRes.data.totalRegistrations || 0,
+            confirmedRegistrations: rpcRes.data.confirmedRegistrations || 0,
+            totalRevenue: Number(rpcRes.data.totalRevenue) || 0,
+            totalAttendance: rpcRes.data.totalAttendance || 0,
+            totalCertificates: rpcRes.data.totalCertificates || 0,
+            totalFeedback: rpcRes.data.totalFeedback || 0,
+            openComplaints: rpcRes.data.openComplaints || 0,
           });
 
-          if (data.recentLogs) {
-            setRecentLogs(data.recentLogs as AuditLog[]);
+          if (rpcRes.data.recentLogs) {
+            setRecentLogs(rpcRes.data.recentLogs as AuditLog[]);
           }
         }
+
+        const eventsData = (evRes.data as EventItem[]) || [];
+        const catsData = (catRes.data as CategoryItem[]) || [];
+        const subData = (subRes.data as SubEventItem[]) || [];
+
+        setEvents(eventsData);
+        setCategories(catsData);
+        setSubEvents(subData);
+
+        // Build attendance set for quick lookup
+        const attendSet = new Set<string>();
+        (attendRes.data || []).forEach((a: any) => {
+          if (a.sub_event_id && a.scanned_member_id) {
+            attendSet.add(`${a.sub_event_id}_${a.scanned_member_id}`);
+          }
+        });
+
+        // Normalize registrations for scoping
+        const normalizedRegs: DashboardRegRecord[] = (regsRes.data || []).map((r: any) => {
+          const sub = Array.isArray(r.sub_events) ? r.sub_events[0] : r.sub_events;
+          const cat = Array.isArray(sub?.categories) ? sub?.categories[0] : sub?.categories;
+          const evId = sub?.event_id || cat?.event_id || null;
+          const catId = sub?.category_id || null;
+
+          const payList = Array.isArray(r.payments) ? r.payments : (r.payments ? [r.payments] : []);
+          const successPay = payList.find((p: any) => p.status === 'SUCCESS');
+          const pendingPay = payList.find((p: any) => p.status === 'PENDING');
+          const primaryPay = successPay || pendingPay || payList[0];
+
+          const team = Array.isArray(r.teams) ? r.teams[0] : r.teams;
+          const members = team?.team_members || [];
+          const hasAttended = members.some((m: any) => attendSet.has(`${r.sub_event_id}_${m.id}`));
+
+          return {
+            id: r.id,
+            sub_event_id: r.sub_event_id,
+            status: r.status,
+            payment_status: primaryPay?.status || null,
+            payment_amount: primaryPay?.amount ? Number(primaryPay.amount) : null,
+            has_attended: hasAttended,
+            event_id: evId,
+            category_id: catId
+          };
+        });
+
+        setRegistrations(normalizedRegs);
+
       } catch (err: any) {
         console.error('Failed to load admin dashboard:', err);
         setError(err.message || 'Failed to load metrics.');
@@ -83,6 +215,99 @@ export function Dashboard() {
     loadDashboardData();
   }, []);
 
+  // Cascading Categories based on selected Event
+  const availableCategories = useMemo(() => {
+    if (selectedEventId === 'ALL') return categories;
+    return categories.filter((c) => c.event_id === selectedEventId);
+  }, [categories, selectedEventId]);
+
+  // Cascading Sub-Events based on selected Event & Category
+  const availableSubEvents = useMemo(() => {
+    let list = subEvents;
+    if (selectedEventId !== 'ALL') {
+      const catIds = new Set(categories.filter((c) => c.event_id === selectedEventId).map((c) => c.id));
+      list = list.filter((s) => (s.event_id === selectedEventId) || (s.category_id && catIds.has(s.category_id)));
+    }
+    if (selectedCategoryId !== 'ALL') {
+      list = list.filter((s) => s.category_id === selectedCategoryId);
+    }
+    return list;
+  }, [subEvents, categories, selectedEventId, selectedCategoryId]);
+
+  const hasActiveFilters = 
+    selectedEventId !== 'ALL' ||
+    selectedCategoryId !== 'ALL' ||
+    selectedSubEventId !== 'ALL' ||
+    selectedPayStatus !== 'ALL' ||
+    selectedAttendStatus !== 'ALL';
+
+  const resetFilters = () => {
+    setSelectedEventId('ALL');
+    setSelectedCategoryId('ALL');
+    setSelectedSubEventId('ALL');
+    setSelectedPayStatus('ALL');
+    setSelectedAttendStatus('ALL');
+  };
+
+  // Scoped Metrics Calculation (Part C3)
+  const scopedMetrics = useMemo(() => {
+    // If default Overall and no registrations loaded yet, fallback to canonical RPC metrics
+    if (!hasActiveFilters && registrations.length === 0) {
+      return {
+        totalRegistrations: metrics.totalRegistrations,
+        confirmedRegistrations: metrics.confirmedRegistrations,
+        totalRevenue: metrics.totalRevenue,
+        pendingRevenue: 0,
+        totalAttendance: metrics.totalAttendance,
+        scopedSubEventsCount: metrics.totalSubEvents,
+      };
+    }
+
+    // Filter registrations according to scope
+    const filtered = registrations.filter((reg) => {
+      if (selectedEventId !== 'ALL' && reg.event_id !== selectedEventId) return false;
+      if (selectedCategoryId !== 'ALL' && reg.category_id !== selectedCategoryId) return false;
+      if (selectedSubEventId !== 'ALL' && reg.sub_event_id !== selectedSubEventId) return false;
+
+      if (selectedPayStatus !== 'ALL') {
+        if (selectedPayStatus === 'SUCCESS' && reg.payment_status !== 'SUCCESS') return false;
+        if (selectedPayStatus === 'PENDING' && reg.payment_status !== 'PENDING') return false;
+      }
+
+      if (selectedAttendStatus !== 'ALL') {
+        if (selectedAttendStatus === 'ATTENDED' && !reg.has_attended) return false;
+        if (selectedAttendStatus === 'NOT_ATTENDED' && reg.has_attended) return false;
+      }
+
+      return true;
+    });
+
+    let verifiedRevenue = 0;
+    let pendingRev = 0;
+    let attendanceCount = 0;
+    let confirmedCount = 0;
+
+    filtered.forEach((r) => {
+      if (r.status === 'CONFIRMED') confirmedCount++;
+      if (r.payment_status === 'SUCCESS' && r.payment_amount) {
+        verifiedRevenue += r.payment_amount;
+      }
+      if (r.payment_status === 'PENDING' && r.payment_amount) {
+        pendingRev += r.payment_amount;
+      }
+      if (r.has_attended) attendanceCount++;
+    });
+
+    return {
+      totalRegistrations: filtered.length,
+      confirmedRegistrations: confirmedCount,
+      totalRevenue: verifiedRevenue,
+      pendingRevenue: pendingRev,
+      totalAttendance: attendanceCount,
+      scopedSubEventsCount: availableSubEvents.length,
+    };
+  }, [hasActiveFilters, registrations, selectedEventId, selectedCategoryId, selectedSubEventId, selectedPayStatus, selectedAttendStatus, metrics, availableSubEvents]);
+
   if (isLoading) {
     return <LoadingState message="Loading administrative dashboard metrics..." />;
   }
@@ -93,120 +318,275 @@ export function Dashboard() {
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-12 font-sans">
+      {/* =========================================================================
+          PART C1: POLISHED KITS-RED WELCOME CARD
+          ========================================================================= */}
       <div className="stagger-1">
-        <PageHeader 
-          title="Administrative Command Center" 
-          description="Real-time institutional metrics, event lifecycles, and operational overview."
-          action={
-            <div className="flex items-center gap-2">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-kits-red via-[#B20E28] to-[#870A1E] text-white p-6 sm:p-8 lg:p-9 shadow-lg border border-red-900/30">
+          {/* Subtle Ambient Background Lighting */}
+          <div className="absolute top-0 right-0 -mt-12 -mr-12 w-80 h-80 bg-white/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute bottom-0 left-1/3 -mb-12 w-64 h-64 bg-black/20 rounded-full blur-2xl pointer-events-none" />
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-white text-[10px] sm:text-[11px] font-black uppercase tracking-wider shadow-2xs">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>KITS-AKSHAR-EOS CENTRAL OPERATIONS</span>
+              </div>
+
+              <div className="space-y-1">
+                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight uppercase">
+                  WELCOME, {adminDisplayName}
+                </h1>
+                <p className="text-xs sm:text-sm text-red-100/90 font-medium max-w-xl leading-relaxed">
+                  Your central workspace for KITS-AKSHAR-EOS operations.
+                </p>
+              </div>
+            </div>
+
+            {/* Quick Actions (Touch Target >= 44px) */}
+            <div className="flex items-center gap-3 shrink-0 flex-wrap">
               <Link
                 to="/admin/analytics"
-                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-white border border-gray-300 text-gray-700 text-xs font-bold hover:bg-gray-50 hover:text-kits-blue transition shadow-2xs cursor-pointer min-h-[44px]"
+                className="inline-flex items-center justify-center px-4.5 py-2.5 rounded-xl bg-white text-kits-blue text-xs font-black uppercase tracking-wider hover:bg-red-50 hover:text-kits-blue transition shadow-md min-h-[44px] cursor-pointer active:scale-95"
               >
                 <BarChart3 className="mr-1.5 h-4 w-4 text-kits-blue" />
                 <span>View Analytics</span>
               </Link>
               <Link
                 to="/admin/events/new"
-                className="inline-flex items-center justify-center px-4.5 py-2.5 rounded-xl bg-kits-red text-white text-xs font-black uppercase tracking-wider shadow-2xs hover:bg-red-700 active:scale-95 transition min-h-[44px] cursor-pointer"
+                className="inline-flex items-center justify-center px-4.5 py-2.5 rounded-xl bg-kits-blue text-white text-xs font-black uppercase tracking-wider hover:bg-blue-900 transition shadow-md min-h-[44px] cursor-pointer active:scale-95"
               >
                 <Plus className="mr-1.5 h-4 w-4" />
                 <span>Create New Event</span>
               </Link>
             </div>
-          }
-        />
+          </div>
+        </div>
       </div>
 
-      {/* Operations Overview Hero with Lottie Animation */}
+      {/* Operations Overview Hero */}
       <div className="stagger-2">
         <AdminOperationsHero />
       </div>
 
-      {/* Primary KPI Cards */}
-      <div className="stagger-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {/* Events KPI */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Flagship Events</span>
-            <div className="p-2 rounded-xl bg-red-50 text-kits-red">
-              <Calendar className="h-5 w-5" />
+      {/* =========================================================================
+          PART C3: COMPACT DASHBOARD FILTER PANEL & SCOPED METRICS
+          ========================================================================= */}
+      <div className="stagger-3 space-y-4">
+        {/* Compact Filter Controls */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Filter className="h-4 w-4 text-kits-red" />
+              <span className="text-xs font-black uppercase tracking-wider text-gray-900">
+                Dashboard Operational Filters
+              </span>
+              <span className="text-[10px] font-bold text-gray-400">
+                ({hasActiveFilters ? 'Scoped View' : 'Overall View'})
+              </span>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs font-bold text-kits-red hover:underline cursor-pointer"
+              >
+                Reset to Overall
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {/* Filter: Main Event */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                Scope / Event
+              </label>
+              <select
+                value={selectedEventId}
+                onChange={(e) => {
+                  setSelectedEventId(e.target.value);
+                  setSelectedCategoryId('ALL');
+                  setSelectedSubEventId('ALL');
+                }}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:bg-white focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="ALL">Overall / All Events ({events.length})</option>
+                {events.map((ev) => (
+                  <option key={ev.id} value={ev.id}>{ev.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Filter: Category (where available) */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                Category
+              </label>
+              <select
+                value={selectedCategoryId}
+                onChange={(e) => {
+                  setSelectedCategoryId(e.target.value);
+                  setSelectedSubEventId('ALL');
+                }}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:bg-white focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="ALL">All Categories ({availableCategories.length})</option>
+                {availableCategories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Filter: Sub-Event */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                Sub-Event
+              </label>
+              <select
+                value={selectedSubEventId}
+                onChange={(e) => setSelectedSubEventId(e.target.value)}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:bg-white focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="ALL">All Sub-Events ({availableSubEvents.length})</option>
+                {availableSubEvents.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Filter: Payment Status */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                Payment Status
+              </label>
+              <select
+                value={selectedPayStatus}
+                onChange={(e) => setSelectedPayStatus(e.target.value)}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:bg-white focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="ALL">All Payments</option>
+                <option value="SUCCESS">SUCCESS (Verified Paid)</option>
+                <option value="PENDING">PENDING Payments</option>
+              </select>
+            </div>
+
+            {/* Filter: Attendance Status */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">
+                Attendance Status
+              </label>
+              <select
+                value={selectedAttendStatus}
+                onChange={(e) => setSelectedAttendStatus(e.target.value)}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:bg-white focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="ALL">All Attendance</option>
+                <option value="ATTENDED">Attended / Checked-in</option>
+                <option value="NOT_ATTENDED">Not Attended</option>
+              </select>
             </div>
           </div>
-          <div className="mt-4">
-            <h3 className="text-3xl font-black text-gray-900">{metrics.totalEvents}</h3>
-            <p className="text-[11px] text-gray-500 mt-1 font-medium">
-              {metrics.totalCategories} Categories • {metrics.totalSubEvents} Sub-events
-            </p>
-          </div>
-          <Link to="/admin/events" className="mt-4 inline-flex items-center text-xs font-bold text-kits-red hover:underline group">
-            <span>Manage Events</span>
-            <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
-          </Link>
         </div>
 
-        {/* Registrations KPI */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Total Registrations</span>
-            <div className="p-2 rounded-xl bg-blue-50 text-kits-blue">
-              <ClipboardList className="h-5 w-5" />
+        {/* Scoped Metric Summary Cards (Replaces the 4 crossed-out cards) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {/* Registrations Scoped Card */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                {hasActiveFilters ? 'Scoped Registrations' : 'Total Registrations'}
+              </span>
+              <div className="p-2 rounded-xl bg-blue-50 text-kits-blue">
+                <ClipboardList className="h-5 w-5" />
+              </div>
             </div>
+            <div className="mt-4">
+              <h3 className="text-3xl font-black text-gray-900">{scopedMetrics.totalRegistrations}</h3>
+              <p className="text-[11px] text-emerald-600 font-bold mt-1">
+                {scopedMetrics.confirmedRegistrations} Confirmed Participations
+              </p>
+            </div>
+            <Link to="/admin/registrations" className="mt-4 inline-flex items-center text-xs font-bold text-kits-blue hover:underline group">
+              <span>View Registrations</span>
+              <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
+            </Link>
           </div>
-          <div className="mt-4">
-            <h3 className="text-3xl font-black text-gray-900">{metrics.totalRegistrations}</h3>
-            <p className="text-[11px] text-emerald-600 font-bold mt-1">
-              {metrics.confirmedRegistrations} Confirmed Participations
-            </p>
-          </div>
-          <Link to="/admin/registrations" className="mt-4 inline-flex items-center text-xs font-bold text-kits-blue hover:underline group">
-            <span>View Registrations</span>
-            <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
-          </Link>
-        </div>
 
-        {/* Revenue KPI */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Revenue Collected</span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <CreditCard className="h-5 w-5" />
+          {/* Revenue Scoped Card (Verified Only) */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                {hasActiveFilters ? 'Scoped Revenue' : 'Verified Revenue'}
+              </span>
+              <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                <CreditCard className="h-5 w-5" />
+              </div>
             </div>
+            <div className="mt-4">
+              <h3 className="text-3xl font-black text-gray-900">₹{scopedMetrics.totalRevenue.toLocaleString('en-IN')}</h3>
+              <p className="text-[11px] text-gray-500 mt-1 font-medium flex items-center gap-1">
+                <TrendingUp className="h-3 w-3 text-emerald-600" />
+                {scopedMetrics.pendingRevenue > 0 ? (
+                  <span>Pending: ₹{scopedMetrics.pendingRevenue.toLocaleString('en-IN')}</span>
+                ) : (
+                  <span>Verified payment collections</span>
+                )}
+              </p>
+            </div>
+            <Link to="/admin/payments" className="mt-4 inline-flex items-center text-xs font-bold text-emerald-700 hover:underline group">
+              <span>View Payments</span>
+              <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
+            </Link>
           </div>
-          <div className="mt-4">
-            <h3 className="text-3xl font-black text-gray-900">₹{metrics.totalRevenue.toLocaleString('en-IN')}</h3>
-            <p className="text-[11px] text-gray-500 mt-1 font-medium flex items-center gap-1">
-              <TrendingUp className="h-3 w-3 text-emerald-600" /> Verified payment collections
-            </p>
-          </div>
-          <Link to="/admin/payments" className="mt-4 inline-flex items-center text-xs font-bold text-emerald-700 hover:underline group">
-            <span>View Payments</span>
-            <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
-          </Link>
-        </div>
 
-        {/* Coordinators KPI */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Active Coordinators</span>
-            <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-              <Users className="h-5 w-5" />
+          {/* Attendance Scoped Card */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                {hasActiveFilters ? 'Scoped Attendance' : 'Total Attendance'}
+              </span>
+              <div className="p-2 rounded-xl bg-red-50 text-kits-red">
+                <CheckSquare className="h-5 w-5" />
+              </div>
             </div>
+            <div className="mt-4">
+              <h3 className="text-3xl font-black text-gray-900">{scopedMetrics.totalAttendance}</h3>
+              <p className="text-[11px] text-gray-500 mt-1 font-medium">
+                Verified Check-ins
+              </p>
+            </div>
+            <Link to="/admin/attendance" className="mt-4 inline-flex items-center text-xs font-bold text-kits-red hover:underline group">
+              <span>Record Attendance</span>
+              <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
+            </Link>
           </div>
-          <div className="mt-4">
-            <h3 className="text-3xl font-black text-gray-900">
-              {metrics.totalCoordinators !== null ? metrics.totalCoordinators : (
-                <span className="text-red-500 text-lg font-bold" title="Count temporarily unavailable">Unavailable</span>
-              )}
-            </h3>
-            <p className="text-[11px] text-gray-500 mt-1 font-medium">
-              Faculty & Student Operations Staff
-            </p>
+
+          {/* Sub-Events Scope Card */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs card-hover-interactive flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                {hasActiveFilters ? 'Active In Scope' : 'Active Events'}
+              </span>
+              <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
+                <Layers className="h-5 w-5" />
+              </div>
+            </div>
+            <div className="mt-4">
+              <h3 className="text-3xl font-black text-gray-900">
+                {hasActiveFilters ? scopedMetrics.scopedSubEventsCount : metrics.totalEvents}
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-1 font-medium">
+                {hasActiveFilters ? `${scopedMetrics.scopedSubEventsCount} Sub-events available` : `${metrics.totalCategories} Categories • ${metrics.totalSubEvents} Sub-events`}
+              </p>
+            </div>
+            <Link to="/admin/events" className="mt-4 inline-flex items-center text-xs font-bold text-purple-700 hover:underline group">
+              <span>Manage Events</span>
+              <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
+            </Link>
           </div>
-          <Link to="/admin/coordinators" className="mt-4 inline-flex items-center text-xs font-bold text-purple-700 hover:underline group">
-            <span>Manage Coordinators</span>
-            <ArrowRight className="ml-1 h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition" />
-          </Link>
         </div>
       </div>
 

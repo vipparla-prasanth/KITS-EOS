@@ -22,12 +22,15 @@ export interface StudentProfile {
   roll_number: string;
   college: string;
   department: string;
+  section?: string | null;
   other_department?: string | null;
+  other_section?: string | null;
   year_of_study: number;
   phone: string;
   name_change_used?: boolean;
   privacy_notice_version?: string | null;
   privacy_acknowledged_at?: string | null;
+  updated_at?: string;
 }
 
 export interface DeactivatedAccountInfo {
@@ -90,9 +93,12 @@ interface AuthContextType {
     other_department?: string | null;
     year_of_study: number;
     phone: string;
+    section: string;
+    other_section?: string | null;
     privacy_acknowledged?: boolean;
     privacy_notice_version?: string;
   }) => Promise<{ success: boolean; error: Error | null; code?: string; message?: string }>;
+  assignInitialSection: (section: string, other_section?: string | null) => Promise<{ success: boolean; error: Error | null; code?: string; message?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -607,6 +613,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = async () => {
     if (user) {
+      try {
+        const { data: { user: freshUser } } = await supabase.auth.getUser();
+        if (freshUser && isMountedRef.current) {
+          setUser(freshUser);
+        }
+      } catch (e) {
+        // non-blocking
+      }
       await fetchProfile(user.id);
     }
   };
@@ -619,11 +633,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     other_department?: string | null;
     year_of_study: number;
     phone: string;
+    section: string;
+    other_section?: string | null;
     privacy_acknowledged?: boolean;
     privacy_notice_version?: string;
   }): Promise<{ success: boolean; error: Error | null; code?: string; message?: string }> => {
     try {
-      const { data, error } = await supabase.rpc('student_complete_profile', {
+      const cleanSection = profileData.section ? profileData.section.trim().toUpperCase() : '';
+      const cleanOtherSection = cleanSection === 'OTHER' ? profileData.other_section?.trim() || null : null;
+      const rpcPayload: Record<string, any> = {
         p_full_name: profileData.full_name.trim(),
         p_roll_number: profileData.roll_number.trim().toUpperCase(),
         p_college: profileData.college.trim(),
@@ -631,9 +649,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         p_other_department: profileData.department === 'OTHER' ? profileData.other_department?.trim() || null : null,
         p_year_of_study: Number(profileData.year_of_study),
         p_phone: profileData.phone.trim(),
+        p_section: cleanSection || null,
+        p_other_section: cleanOtherSection || null,
         p_privacy_acknowledged: Boolean(profileData.privacy_acknowledged),
         p_privacy_notice_version: profileData.privacy_notice_version || '1.0',
-      });
+      };
+      const { data, error } = await supabase.rpc('student_complete_profile', rpcPayload);
 
       if (error) {
         return { success: false, error: new Error(error.message || 'Profile completion failed') };
@@ -653,6 +674,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       return { success: true, error: null };
+    } catch (err: any) {
+      return { success: false, error: err };
+    }
+  };
+
+  const assignInitialSection = async (
+    section: string,
+    other_section?: string | null
+  ): Promise<{ success: boolean; error: Error | null; code?: string; message?: string }> => {
+    try {
+      const cleanSection = section ? section.trim().toUpperCase() : '';
+      const cleanOtherSection = cleanSection === 'OTHER' ? other_section?.trim() || null : null;
+      
+      const rpcPayload = {
+        p_section: cleanSection,
+        p_other_section: cleanOtherSection || null,
+      };
+
+      const { data, error } = await supabase.rpc('student_assign_initial_section', rpcPayload);
+
+      if (error) {
+        return { success: false, error: new Error(error.message || 'Failed to assign section.') };
+      }
+
+      if (data && !data.success) {
+        return {
+          success: false,
+          error: new Error(data.message || 'Failed to assign section.'),
+          code: data.code,
+          message: data.message,
+        };
+      }
+
+      if (user) {
+        await fetchProfile(user.id);
+      }
+
+      return { success: true, error: null, message: data?.message };
     } catch (err: any) {
       return { success: false, error: err };
     }
@@ -679,6 +738,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         submitUnsuspensionRequest,
         refreshAccountStatus,
         completeProfile,
+        assignInitialSection,
       }}
     >
       <SessionExpiryNotice />

@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.assessments (
     reopen_count INT NOT NULL DEFAULT 0,
     last_reopened_at TIMESTAMPTZ,
     last_reopened_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    speed_bonus_config JSONB NOT NULL DEFAULT '{"enabled": true, "max_eos_points": 1000, "default_time_limit_seconds": 30}'::jsonb,
+    speed_bonus_config JSONB NOT NULL DEFAULT '{"enabled": false, "max_eos_points": 0, "default_time_limit_seconds": 30}'::jsonb,
     current_revision_number INT NOT NULL DEFAULT 1,
     has_draft_revision BOOLEAN NOT NULL DEFAULT false,
     report_finalized_at TIMESTAMPTZ,
@@ -354,8 +354,8 @@ CREATE POLICY "Student views own answers" ON public.assessment_attempt_answers
 CREATE OR REPLACE FUNCTION public.calculate_dynamic_eos_points(
     p_is_correct BOOLEAN,
     p_response_time_seconds NUMERIC,
-    p_time_limit_seconds INT,
-    p_speed_bonus_config JSONB
+    p_time_limit_seconds INT DEFAULT 30,
+    p_speed_bonus_config JSONB DEFAULT NULL
 )
 RETURNS NUMERIC
 LANGUAGE plpgsql
@@ -1093,5 +1093,535 @@ BEGIN
     RETURN '[]'::jsonb;
 END;
 $$;
+
+-- ----------------------------------------------------------------------------
+-- 4.9 CANDIDATE ATTEMPT LIFECYCLE (Migrations 117, 119, 127, 129)
+-- ----------------------------------------------------------------------------
+
+-- student_start_or_resume_attempt (Migration 129 authoritative definition)
+CREATE OR REPLACE FUNCTION public.student_start_or_resume_attempt(p_assessment_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_asm RECORD;
+    v_existing RECORD;
+    v_user_rec RECORD;
+    v_profile_status TEXT;
+    v_student_name TEXT := 'Candidate';
+    v_calculated_deadline TIMESTAMPTZ;
+    v_now TIMESTAMPTZ := clock_timestamp();
+    v_new_id UUID;
+    v_q_order UUID[];
+    v_opt_orders JSONB;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'Authentication required' USING ERRCODE = '42501';
+    END IF;
+
+    -- Verify student active
+    SELECT status, role INTO v_user_rec FROM public.users WHERE id = v_uid;
+    IF v_user_rec IS NULL OR v_user_rec.status != 'ACTIVE' THEN
+        RAISE EXCEPTION 'Account is not active or eligible to take assessments' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT account_status, full_name INTO v_profile_status, v_student_name 
+    FROM public.student_profiles 
+    WHERE user_id = v_uid;
+
+    IF v_profile_status IS NOT NULL AND v_profile_status != 'ACTIVE' THEN
+        RAISE EXCEPTION 'Student account is suspended and cannot take assessments' USING ERRCODE = '42501';
+    END IF;
+
+    -- Verify Assessment Status
+    SELECT * INTO v_asm FROM public.assessments WHERE id = p_assessment_id;
+    IF v_asm IS NULL THEN
+        RAISE EXCEPTION 'Assessment not found' USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_asm.is_deleted OR v_asm.status = 'ARCHIVED' OR v_asm.status = 'DRAFT' THEN
+        RAISE EXCEPTION 'Assessment is not currently published or available' USING ERRCODE = '22023';
+    END IF;
+
+    -- Check existing attempt
+    SELECT * INTO v_existing 
+    FROM public.assessment_attempts 
+    WHERE assessment_id = p_assessment_id AND student_id = v_uid;
+
+    IF v_existing IS NOT NULL THEN
+        IF v_existing.status = 'IN_PROGRESS' AND v_now >= v_existing.deadline THEN
+            PERFORM public.internal_finalize_attempt(v_existing.id, 'EXPIRED', 'Deadline elapsed during resume check');
+            SELECT * INTO v_existing FROM public.assessment_attempts WHERE id = v_existing.id;
+        ELSIF v_existing.status = 'IN_PROGRESS' THEN
+            INSERT INTO public.assessment_live_events (
+                assessment_id, student_id, student_name, event_type, question_context
+            ) VALUES (
+                p_assessment_id, v_uid, COALESCE(v_student_name, 'Candidate'), 'ATTEMPT_RESUMED', 'Candidate resumed session'
+            );
+        END IF;
+
+        RETURN jsonb_build_object(
+            'success', true,
+            'is_resumed', true,
+            'attempt_id', v_existing.id,
+            'status', v_existing.status,
+            'deadline', v_existing.deadline,
+            'score', v_existing.score,
+            'strike_count', v_existing.strike_count,
+            'question_order', v_existing.question_order,
+            'option_orders', v_existing.option_orders,
+            'revision_number', COALESCE(v_existing.revision_number, 1)
+        );
+    END IF;
+
+    IF v_asm.status != 'PUBLISHED' THEN
+        RAISE EXCEPTION 'Assessment is not currently published or available' USING ERRCODE = '22023';
+    END IF;
+
+    IF v_asm.start_time IS NOT NULL AND v_now < v_asm.start_time THEN
+        RAISE EXCEPTION 'Assessment window has not opened yet' USING ERRCODE = '22023';
+    END IF;
+
+    IF v_asm.end_time IS NOT NULL AND v_now >= v_asm.end_time THEN
+        RAISE EXCEPTION 'Assessment window has already closed' USING ERRCODE = '22023';
+    END IF;
+
+    -- Calculate deadline: LEAST(now + duration, end_time)
+    IF v_asm.end_time IS NOT NULL THEN
+        v_calculated_deadline := LEAST(v_now + (v_asm.duration_minutes * interval '1 minute'), v_asm.end_time);
+    ELSE
+        v_calculated_deadline := v_now + (v_asm.duration_minutes * interval '1 minute');
+    END IF;
+
+    -- Question randomization selecting strictly ACTIVE questions
+    IF v_asm.randomize_questions THEN
+        SELECT array_agg(id ORDER BY random()) INTO v_q_order
+        FROM public.assessment_questions
+        WHERE assessment_id = p_assessment_id AND is_active_for_assessment = true;
+    ELSE
+        SELECT array_agg(id ORDER BY sort_order ASC, created_at ASC) INTO v_q_order
+        FROM public.assessment_questions
+        WHERE assessment_id = p_assessment_id AND is_active_for_assessment = true;
+    END IF;
+
+    -- Option randomization selecting strictly ACTIVE questions
+    IF v_asm.randomize_options THEN
+        SELECT jsonb_object_agg(q_id, opt_ids) INTO v_opt_orders
+        FROM (
+            SELECT o.question_id AS q_id, jsonb_agg(o.id ORDER BY random()) AS opt_ids
+            FROM public.assessment_question_options o
+            JOIN public.assessment_questions q ON q.id = o.question_id
+            WHERE q.assessment_id = p_assessment_id AND q.is_active_for_assessment = true
+            GROUP BY o.question_id
+        ) sub;
+    END IF;
+
+    -- Create new attempt with active revision number
+    INSERT INTO public.assessment_attempts (
+        assessment_id,
+        student_id,
+        status,
+        started_at,
+        deadline,
+        question_order,
+        option_orders,
+        revision_number
+    ) VALUES (
+        p_assessment_id,
+        v_uid,
+        'IN_PROGRESS',
+        v_now,
+        v_calculated_deadline,
+        v_q_order,
+        v_opt_orders,
+        COALESCE(v_asm.current_revision_number, 1)
+    )
+    RETURNING id INTO v_new_id;
+
+    -- Broadcast live event: ATTEMPT_STARTED
+    INSERT INTO public.assessment_live_events (
+        assessment_id,
+        student_id,
+        student_name,
+        event_type,
+        question_context
+    ) VALUES (
+        p_assessment_id,
+        v_uid,
+        COALESCE(v_student_name, 'Candidate'),
+        'ATTEMPT_STARTED',
+        'Examination attempt initialized (Rev ' || COALESCE(v_asm.current_revision_number, 1) || ')'
+    );
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'is_resumed', false,
+        'attempt_id', v_new_id,
+        'status', 'IN_PROGRESS',
+        'deadline', v_calculated_deadline,
+        'score', 0.00,
+        'strike_count', 0,
+        'question_order', v_q_order,
+        'option_orders', v_opt_orders,
+        'revision_number', COALESCE(v_asm.current_revision_number, 1)
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION public.student_start_or_resume_attempt(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.student_start_or_resume_attempt(UUID) TO authenticated, service_role;
+
+-- student_get_attempt_questions (Migration 117 authoritative definition)
+CREATE OR REPLACE FUNCTION public.student_get_attempt_questions(p_attempt_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_attempt RECORD;
+    v_result JSONB;
+BEGIN
+    SELECT * INTO v_attempt FROM public.assessment_attempts WHERE id = p_attempt_id;
+    IF v_attempt IS NULL THEN
+        RAISE EXCEPTION 'Attempt not found' USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_attempt.student_id IS DISTINCT FROM auth.uid() AND NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Access denied: attempt does not belong to the calling student' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'id', q.id,
+            'assessment_id', q.assessment_id,
+            'question_text', q.question_text,
+            'question_type', q.question_type,
+            'points', q.points,
+            'sort_order', array_position(v_attempt.question_order, q.id),
+            'options', (
+                SELECT COALESCE(jsonb_agg(
+                    jsonb_build_object(
+                        'id', opt.id,
+                        'question_id', opt.question_id,
+                        'option_text', opt.option_text,
+                        'sort_order', opt_order_idx
+                    ) ORDER BY opt_order_idx ASC
+                ), '[]'::jsonb)
+                FROM public.assessment_question_options opt
+                LEFT JOIN LATERAL (
+                    SELECT COALESCE(
+                        (SELECT pos::int - 1 FROM jsonb_array_elements_text(v_attempt.option_orders->(q.id::text)) WITH ORDINALITY arr(val, pos) WHERE val = opt.id::text),
+                        opt.sort_order
+                    ) AS opt_order_idx
+                ) ord ON true
+                WHERE opt.question_id = q.id
+            )
+        )
+        ORDER BY array_position(v_attempt.question_order, q.id) ASC
+    ), '[]'::jsonb) INTO v_result
+    FROM public.assessment_questions q
+    WHERE q.assessment_id = v_attempt.assessment_id
+      AND q.id = ANY(COALESCE(v_attempt.question_order, ARRAY[]::UUID[]));
+
+    RETURN v_result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.student_get_attempt_questions(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.student_get_attempt_questions(UUID) TO authenticated, service_role;
+
+-- student_record_violation (Migration 119 authoritative definition)
+CREATE OR REPLACE FUNCTION public.student_record_violation(
+    p_attempt_id UUID,
+    p_episode_id UUID,
+    p_violation_type TEXT DEFAULT 'TAB_SWITCH',
+    p_question_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_attempt RECORD;
+    v_asm RECORD;
+    v_student_name TEXT := 'Candidate';
+    v_inserted BOOLEAN := false;
+    v_new_strike_count INT;
+    v_attempted_count INT := 0;
+    v_now TIMESTAMPTZ := clock_timestamp();
+    v_finalize_res JSONB;
+BEGIN
+    SELECT * INTO v_attempt FROM public.assessment_attempts WHERE id = p_attempt_id FOR UPDATE;
+    IF v_attempt IS NULL THEN
+        RAISE EXCEPTION 'Attempt not found' USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_attempt.student_id IS DISTINCT FROM auth.uid() THEN
+        RAISE EXCEPTION 'Access denied: attempt does not belong to the calling student' USING ERRCODE = '42501';
+    END IF;
+
+    IF v_attempt.status IN ('SUBMITTED', 'EXPIRED', 'TERMINATED') THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'already_finalized', true,
+            'status', v_attempt.status
+        );
+    END IF;
+
+    SELECT * INTO v_asm FROM public.assessments WHERE id = v_attempt.assessment_id;
+
+    -- Check expiry first
+    IF v_now >= v_attempt.deadline OR (v_asm.end_time IS NOT NULL AND v_now >= v_asm.end_time) OR v_asm.status = 'CLOSED' THEN
+        v_finalize_res := public.internal_finalize_attempt(v_attempt.id, 'EXPIRED', 'Violation recorded after deadline elapsed');
+        RETURN jsonb_build_object(
+            'success', false,
+            'expired', true,
+            'status', 'EXPIRED',
+            'score', v_finalize_res->'score'
+        );
+    END IF;
+
+    SELECT count(*) INTO v_attempted_count
+    FROM public.assessment_attempt_answers
+    WHERE attempt_id = v_attempt.id
+      AND (selected_option_id IS NOT NULL OR selected_boolean IS NOT NULL);
+
+    v_new_strike_count := v_attempt.strike_count + 1;
+
+    INSERT INTO public.assessment_attempt_violations (
+        attempt_id, episode_id, violation_type, violation_number, question_id, attempted_questions_count, recorded_at
+    ) VALUES (
+        p_attempt_id, p_episode_id, COALESCE(p_violation_type, 'TAB_SWITCH'), v_new_strike_count, p_question_id, v_attempted_count, v_now
+    )
+    ON CONFLICT (attempt_id, episode_id) DO NOTHING;
+
+    GET DIAGNOSTICS v_inserted = ROW_COUNT;
+
+    SELECT full_name INTO v_student_name FROM public.student_profiles WHERE user_id = v_attempt.student_id;
+
+    IF v_inserted THEN
+        UPDATE public.assessment_attempts
+        SET strike_count = v_new_strike_count,
+            updated_at = v_now
+        WHERE id = p_attempt_id;
+
+        IF v_new_strike_count >= 3 THEN
+            v_finalize_res := public.internal_finalize_attempt(p_attempt_id, 'TERMINATED', 'Proctoring violation: 3 strikes exceeded');
+
+            INSERT INTO public.assessment_live_events (
+                assessment_id, student_id, student_name, event_type, question_context, metadata
+            ) VALUES (
+                v_attempt.assessment_id,
+                v_attempt.student_id,
+                COALESCE(v_student_name, 'Candidate'),
+                'ATTEMPT_TERMINATED',
+                'Tab-switch violation: 3 strikes exceeded',
+                jsonb_build_object('strike_count', 3)
+            );
+
+            RETURN jsonb_build_object(
+                'success', true,
+                'terminated', true,
+                'strike_count', 3,
+                'status', 'TERMINATED',
+                'score', v_finalize_res->'score'
+            );
+        ELSE
+            INSERT INTO public.assessment_live_events (
+                assessment_id, student_id, student_name, event_type, question_context, metadata
+            ) VALUES (
+                v_attempt.assessment_id,
+                v_attempt.student_id,
+                COALESCE(v_student_name, 'Candidate'),
+                'STRIKE_RECORDED',
+                'Tab-switch warning (Strike ' || v_new_strike_count || ' of 3)',
+                jsonb_build_object('strike_count', v_new_strike_count)
+            );
+
+            RETURN jsonb_build_object(
+                'success', true,
+                'terminated', false,
+                'strike_count', v_new_strike_count,
+                'status', 'IN_PROGRESS'
+            );
+        END IF;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'duplicate_episode', true,
+        'strike_count', v_attempt.strike_count,
+        'status', v_attempt.status
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION public.student_record_violation(UUID, UUID, TEXT, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.student_record_violation(UUID, UUID, TEXT, UUID) TO authenticated, service_role;
+
+-- student_get_closed_assessment_solutions (Migration 117 authoritative definition)
+CREATE OR REPLACE FUNCTION public.student_get_closed_assessment_solutions(p_assessment_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_asm RECORD;
+    v_now TIMESTAMPTZ := clock_timestamp();
+    v_result JSONB;
+BEGIN
+    SELECT * INTO v_asm FROM public.assessments WHERE id = p_assessment_id;
+    IF v_asm IS NULL THEN
+        RAISE EXCEPTION 'Assessment not found' USING ERRCODE = 'P0002';
+    END IF;
+
+    IF NOT (v_asm.status = 'CLOSED' OR (v_asm.end_time IS NOT NULL AND v_now >= v_asm.end_time) OR public.is_admin()) THEN
+        RAISE EXCEPTION 'Solutions and answer keys remain confidential until the assessment closing time'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'question_id', q.id,
+            'question_type', q.question_type,
+            'correct_option_id', k.option_id,
+            'correct_boolean', k.correct_boolean
+        )
+    ), '[]'::jsonb) INTO v_result
+    FROM public.assessment_questions q
+    LEFT JOIN public.assessment_question_keys k ON k.question_id = q.id
+    WHERE q.assessment_id = p_assessment_id;
+
+    RETURN v_result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.student_get_closed_assessment_solutions(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.student_get_closed_assessment_solutions(UUID) TO authenticated, service_role;
+
+-- get_assessment_leaderboard (Migration 127 authoritative definition)
+CREATE OR REPLACE FUNCTION public.get_assessment_leaderboard(p_assessment_id UUID)
+RETURNS TABLE (
+    rank BIGINT,
+    student_name TEXT,
+    score NUMERIC(8,2),
+    question_score NUMERIC(8,2),
+    eos_points NUMERIC(8,2),
+    speed_bonus_score NUMERIC(8,2)
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_status TEXT;
+BEGIN
+    SELECT status INTO v_status FROM public.assessments WHERE id = p_assessment_id;
+    IF v_status IS NULL OR v_status NOT IN ('PUBLISHED', 'CLOSED') THEN
+        IF NOT public.is_admin() THEN
+            RAISE EXCEPTION 'Assessment not found or not active' USING ERRCODE = 'P0002';
+        END IF;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        DENSE_RANK() OVER (
+            ORDER BY 
+                COALESCE(a.eos_points, 0.00) DESC,
+                a.correct_answers_count DESC,
+                COALESCE(a.total_response_time_seconds, EXTRACT(EPOCH FROM (COALESCE(a.submitted_at, a.deadline) - a.started_at))) ASC,
+                a.submitted_at ASC NULLS LAST,
+                COALESCE(NULLIF(trim(st.full_name), ''), 'Anonymous Candidate') ASC,
+                a.id ASC
+        ) AS rank,
+        COALESCE(NULLIF(trim(st.full_name), ''), 'Anonymous Candidate') AS student_name,
+        a.score,
+        COALESCE(a.question_score, a.score) AS question_score,
+        COALESCE(a.eos_points, 0.00) AS eos_points,
+        COALESCE(a.eos_points, 0.00) AS speed_bonus_score
+    FROM public.assessment_attempts a
+    LEFT JOIN public.student_profiles st ON st.user_id = a.student_id
+    WHERE a.assessment_id = p_assessment_id
+      AND a.status IN ('SUBMITTED', 'EXPIRED')
+    ORDER BY rank ASC;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.get_assessment_leaderboard(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_assessment_leaderboard(UUID) TO anon, authenticated, service_role;
+
+-- admin_publish_assessment (Migration 119 authoritative definition)
+CREATE OR REPLACE FUNCTION public.admin_publish_assessment(p_assessment_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, pg_temp
+AS $$
+DECLARE
+    v_asm RECORD;
+    v_q_count INT;
+    v_coord_assigned BOOLEAN := false;
+BEGIN
+    IF NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Administrative privileges required' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_asm FROM public.assessments WHERE id = p_assessment_id;
+    IF v_asm IS NULL THEN
+        RAISE EXCEPTION 'Assessment not found' USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_asm.status = 'PUBLISHED' THEN
+        RETURN jsonb_build_object('success', true, 'message', 'Assessment is already published');
+    END IF;
+
+    SELECT count(*) INTO v_q_count FROM public.assessment_questions WHERE assessment_id = p_assessment_id;
+    IF v_q_count = 0 THEN
+        RAISE EXCEPTION 'Cannot publish an assessment with zero questions. Add at least one question first.'
+            USING ERRCODE = '22023';
+    END IF;
+
+    IF v_asm.event_id IS NULL AND v_asm.sub_event_id IS NULL THEN
+        IF v_asm.coordinator_id IS NOT NULL THEN
+            v_coord_assigned := true;
+        ELSE
+            SELECT EXISTS (
+                SELECT 1 FROM public.assessment_coordinator_assignments WHERE assessment_id = p_assessment_id
+            ) INTO v_coord_assigned;
+        END IF;
+
+        IF NOT v_coord_assigned THEN
+            RAISE EXCEPTION 'Standalone assessments must have an assigned coordinator before publication'
+                USING ERRCODE = '22023';
+        END IF;
+    END IF;
+
+    UPDATE public.assessments
+    SET status = 'PUBLISHED',
+        total_questions_count = v_q_count,
+        is_deleted = false,
+        updated_at = timezone('utc'::text, now())
+    WHERE id = p_assessment_id;
+
+    INSERT INTO public.audit_logs (
+        actor_id, action, entity_type, entity_id, metadata
+    ) VALUES (
+        auth.uid(),
+        'ASSESSMENT_PUBLISHED',
+        'assessments',
+        p_assessment_id,
+        jsonb_build_object(
+            'title', v_asm.title,
+            'questions_count', v_q_count,
+            'coordinator_id', v_asm.coordinator_id
+        )
+    );
+
+    RETURN jsonb_build_object('success', true, 'status', 'PUBLISHED', 'total_questions_count', v_q_count);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.admin_publish_assessment(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_publish_assessment(UUID) TO authenticated, service_role;
 
 COMMIT;

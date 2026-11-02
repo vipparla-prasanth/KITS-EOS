@@ -6,6 +6,9 @@
 import type {
   AssessmentReportData,
   AssessmentReportStudent,
+  LeaderboardEntry,
+  QuestionResponseDetails,
+  StudentAssessmentDetailedReport,
 } from '../types/models';
 
 // ============================================================================
@@ -56,7 +59,6 @@ export function generateStudentPerformanceCsv(report: AssessmentReportData): str
     'Academic Marks Earned',
     'Maximum Marks',
     'Academic Percentage (%)',
-    'EOS Speed Points',
     'Correct Answers',
     'Incorrect Answers',
     'Unanswered Questions',
@@ -85,7 +87,6 @@ export function generateStudentPerformanceCsv(report: AssessmentReportData): str
       sanitizeCsvCell(st.academic_score.toFixed(2)),
       sanitizeCsvCell(st.max_score.toFixed(2)),
       sanitizeCsvCell(`${st.academic_percentage.toFixed(1)}%`),
-      sanitizeCsvCell(st.eos_points.toFixed(2)),
       sanitizeCsvCell(st.correct_count),
       sanitizeCsvCell(st.incorrect_count),
       sanitizeCsvCell(st.unanswered_count),
@@ -292,7 +293,7 @@ function renderSingleReportPageCanvas(options: SinglePageRenderOptions): HTMLCan
   ctx.fillText(`Avg Academic Score: ${sum?.avg_academic_score?.toFixed(1) || '0.0'} (${sum?.avg_academic_percentage?.toFixed(1) || '0.0'}%)`, statsX, 230);
 
   const statsX2 = CANVAS_WIDTH - 280;
-  ctx.fillText(`Avg EOS Points: ${sum?.avg_eos_points?.toFixed(0) || '0'} pts`, statsX2, 198);
+  ctx.fillText(`Highest Score: ${sum?.highest_academic_score?.toFixed(1) || '0.0'} pts`, statsX2, 198);
   ctx.fillText(`Completion Rate: ${sum?.completion_rate?.toFixed(1) || '0.0'}%`, statsX2, 230);
 
   // 3. Table Column Layout
@@ -304,14 +305,13 @@ function renderSingleReportPageCanvas(options: SinglePageRenderOptions): HTMLCan
   // [Title, X, Width, Alignment]
   const cols: { title: string; x: number; w: number; align: CanvasTextAlign }[] = [
     { title: 'RANK', x: tableX + 20, w: 70, align: 'center' },
-    { title: 'CANDIDATE DETAILS', x: tableX + 110, w: 380, align: 'left' },
-    { title: 'ROLL / ID', x: tableX + 510, w: 180, align: 'left' },
-    { title: 'STATUS', x: tableX + 710, w: 140, align: 'center' },
-    { title: 'ACADEMIC SCORE', x: tableX + 870, w: 170, align: 'right' },
-    { title: '%', x: tableX + 1060, w: 90, align: 'right' },
-    { title: 'EOS SPEED POINTS', x: tableX + 1170, w: 180, align: 'right' },
-    { title: 'ACCURACY (C / I / U)', x: tableX + 1370, w: 180, align: 'center' },
-    { title: 'TOTAL TIME', x: tableX + 1570, w: 110, align: 'right' },
+    { title: 'CANDIDATE DETAILS', x: tableX + 110, w: 450, align: 'left' },
+    { title: 'ROLL / ID', x: tableX + 580, w: 200, align: 'left' },
+    { title: 'STATUS', x: tableX + 800, w: 160, align: 'center' },
+    { title: 'ACADEMIC SCORE', x: tableX + 980, w: 220, align: 'right' },
+    { title: '%', x: tableX + 1220, w: 110, align: 'right' },
+    { title: 'ACCURACY (C / I / U)', x: tableX + 1350, w: 190, align: 'center' },
+    { title: 'TOTAL TIME', x: tableX + 1560, w: 110, align: 'right' },
   ];
 
   // Table Header Background
@@ -420,33 +420,17 @@ function renderSingleReportPageCanvas(options: SinglePageRenderOptions): HTMLCan
       ctx.font = 'bold 13px "Montserrat", sans-serif';
       ctx.fillText(`${st.academic_percentage.toFixed(1)}%`, cols[5].x + cols[5].w, textY);
 
-      // EOS Speed Points (Distinct styling: Purple Pill)
-      const eosW = 110;
-      const eosX = cols[6].x + cols[6].w - eosW;
-      const eosY = currentY + 11;
-      ctx.fillStyle = '#F5F3FF';
-      ctx.strokeStyle = '#DDD6FE';
-      ctx.beginPath();
-      ctx.roundRect(eosX, eosY, eosW, 26, 6);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#6D28D9'; // Purple
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText(`${st.eos_points.toFixed(0)} pts`, eosX + eosW / 2, eosY + 17);
-
       // Accuracy (C / I / U)
       ctx.textAlign = 'center';
       ctx.fillStyle = '#334155';
       ctx.font = '600 12px "Montserrat", sans-serif';
-      ctx.fillText(`${st.correct_count} C  /  ${st.incorrect_count} I  /  ${st.unanswered_count} U`, cols[7].x + cols[7].w / 2, textY);
+      ctx.fillText(`${st.correct_count} C  /  ${st.incorrect_count} I  /  ${st.unanswered_count} U`, cols[6].x + cols[6].w / 2, textY);
 
       // Total Time
       ctx.textAlign = 'right';
       ctx.fillStyle = '#64748B';
       ctx.font = '600 12px monospace';
-      ctx.fillText(`${st.total_response_time_seconds.toFixed(0)}s`, cols[8].x + cols[8].w, textY);
+      ctx.fillText(`${st.total_response_time_seconds.toFixed(0)}s`, cols[7].x + cols[7].w, textY);
 
       currentY += rowHeight;
     }
@@ -496,4 +480,282 @@ export async function downloadSequentialReportPngs(pages: ReportPngPage[]): Prom
       await new Promise((res) => setTimeout(res, 350));
     }
   }
+}
+
+// ============================================================================
+// 3. Question-Wise Correct/Wrong Analytics CSV Export
+// ============================================================================
+
+export function generateQuestionAnalyticsCsv(report: AssessmentReportData): string {
+  const headers = [
+    'Question Number',
+    'Question Type',
+    'Maximum Points',
+    'Attempted Candidates',
+    'Correct Responses',
+    'Wrong Responses',
+    'Skipped Questions',
+    'Correct Percentage (%)',
+    'Wrong Percentage (%)',
+    'Difficulty Rating',
+    'Question Prompt',
+  ];
+
+  const rows: string[] = [];
+  const questions = report.questions || [];
+
+  questions.forEach((q, idx) => {
+    const attempted = Number(q.total_responses || 0);
+    const correct = Number(q.correct_count || 0);
+    const wrong = Number(q.incorrect_count || 0);
+    const skipped = Number(q.unanswered_count || 0);
+
+    const correctPct = attempted > 0 ? ((correct / attempted) * 100).toFixed(1) : '0.0';
+    const wrongPct = attempted > 0 ? ((wrong / attempted) * 100).toFixed(1) : '0.0';
+
+    let difficulty = 'Insufficient Attempts';
+    if (attempted >= 3) {
+      const cNum = Number(correctPct);
+      if (cNum >= 80) difficulty = 'Easy';
+      else if (cNum >= 50) difficulty = 'Moderate';
+      else difficulty = 'Difficult';
+    }
+
+    const row = [
+      sanitizeCsvCell(idx + 1),
+      sanitizeCsvCell(q.question_type),
+      sanitizeCsvCell(q.points),
+      sanitizeCsvCell(attempted),
+      sanitizeCsvCell(correct),
+      sanitizeCsvCell(wrong),
+      sanitizeCsvCell(skipped),
+      sanitizeCsvCell(`${correctPct}%`),
+      sanitizeCsvCell(`${wrongPct}%`),
+      sanitizeCsvCell(difficulty),
+      sanitizeCsvCell(q.question_text),
+    ];
+    rows.push(row.join(','));
+  });
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+}
+
+// ============================================================================
+// 4. Wrong-Answer Students Investigation CSV Export
+// ============================================================================
+
+export function generateWrongAnswerStudentsCsv(
+  questionResponses: QuestionResponseDetails,
+  questionNumber: number
+): string {
+  const headers = [
+    'Question Number',
+    'Category',
+    'Student Name',
+    'Roll Number',
+    'Department',
+    'College',
+    'Selected Option',
+    'Correct Answer',
+    'Marks Awarded',
+  ];
+
+  const rows: string[] = [];
+
+  // 1. Wrong Responses
+  (questionResponses.wrong_responses || []).forEach((st) => {
+    rows.push([
+      sanitizeCsvCell(questionNumber),
+      sanitizeCsvCell('WRONG'),
+      sanitizeCsvCell(st.student_name),
+      sanitizeCsvCell(st.roll_number),
+      sanitizeCsvCell(st.department || 'N/A'),
+      sanitizeCsvCell(st.college || 'N/A'),
+      sanitizeCsvCell(st.selected_option_text || 'None'),
+      sanitizeCsvCell(st.correct_answer_text || 'See Key'),
+      sanitizeCsvCell(st.marks_awarded),
+    ].join(','));
+  });
+
+  // 2. Skipped Responses
+  (questionResponses.skipped_responses || []).forEach((st) => {
+    rows.push([
+      sanitizeCsvCell(questionNumber),
+      sanitizeCsvCell('SKIPPED'),
+      sanitizeCsvCell(st.student_name),
+      sanitizeCsvCell(st.roll_number),
+      sanitizeCsvCell(st.department || 'N/A'),
+      sanitizeCsvCell(st.college || 'N/A'),
+      sanitizeCsvCell('No Answer Submitted'),
+      sanitizeCsvCell('N/A'),
+      sanitizeCsvCell(0),
+    ].join(','));
+  });
+
+  // 3. Correct Responses
+  (questionResponses.correct_responses || []).forEach((st) => {
+    rows.push([
+      sanitizeCsvCell(questionNumber),
+      sanitizeCsvCell('CORRECT'),
+      sanitizeCsvCell(st.student_name),
+      sanitizeCsvCell(st.roll_number),
+      sanitizeCsvCell(st.department || 'N/A'),
+      sanitizeCsvCell(st.college || 'N/A'),
+      sanitizeCsvCell(st.selected_option_text || 'Option Selected'),
+      sanitizeCsvCell('Correct'),
+      sanitizeCsvCell(st.marks_awarded),
+    ].join(','));
+  });
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+}
+
+// ============================================================================
+// 5. Official Competition Leaderboard CSV Export
+// ============================================================================
+
+export function generateLeaderboardCsv(
+  entries: LeaderboardEntry[],
+  assessmentTitle: string
+): string {
+  const headers = [
+    'Rank',
+    'Tied',
+    'Candidate Name',
+    'Total Score',
+    'Question Points',
+    'Proctoring Strikes',
+  ];
+
+  const rows: string[] = [];
+
+  entries.forEach((e) => {
+    const isTied = (e as any).is_tied ? 'YES' : 'NO';
+    rows.push([
+      sanitizeCsvCell(e.rank),
+      sanitizeCsvCell(isTied),
+      sanitizeCsvCell(e.student_name),
+      sanitizeCsvCell(e.score ?? e.total_score ?? 0),
+      sanitizeCsvCell(e.question_score ?? e.score ?? 0),
+      sanitizeCsvCell(e.strike_count ?? 0),
+    ].join(','));
+  });
+
+  return '\uFEFF' + [
+    `"Assessment Title: ${sanitizeReportFilename(assessmentTitle)}"`,
+    `"Export Timestamp: ${new Date().toLocaleString()}"`,
+    '',
+    headers.join(','),
+    ...rows,
+  ].join('\r\n');
+}
+
+// ============================================================================
+// 6. MCQ Option Distribution Analytics CSV Export
+// ============================================================================
+
+export function generateOptionDistributionCsv(report: AssessmentReportData): string {
+  const headers = [
+    'Question Number',
+    'Question Prompt',
+    'Option Label',
+    'Option Text',
+    'Is Correct',
+    'Students Selected',
+    'Selection Percentage (%)',
+  ];
+
+  const rows: string[] = [];
+  const questions = report.questions || [];
+
+  questions.forEach((q, qIdx) => {
+    const totalResponses = Number(q.total_responses || 0);
+    const options = q.options_breakdown || (q as any).options_distribution || [];
+
+    if (options.length === 0) {
+      rows.push([
+        sanitizeCsvCell(qIdx + 1),
+        sanitizeCsvCell(q.question_text),
+        sanitizeCsvCell('N/A'),
+        sanitizeCsvCell('True/False or No Options'),
+        sanitizeCsvCell('N/A'),
+        sanitizeCsvCell(totalResponses),
+        sanitizeCsvCell('100.0%'),
+      ].join(','));
+      return;
+    }
+
+    options.forEach((opt: any, oIdx: number) => {
+      const selectedCount = Number(opt.selected_count || 0);
+      const pct = totalResponses > 0 ? ((selectedCount / totalResponses) * 100).toFixed(1) : '0.0';
+      const label = String.fromCharCode(65 + oIdx);
+
+      rows.push([
+        sanitizeCsvCell(qIdx + 1),
+        sanitizeCsvCell(q.question_text),
+        sanitizeCsvCell(label),
+        sanitizeCsvCell(opt.option_text),
+        sanitizeCsvCell(opt.is_correct ? 'YES (CORRECT)' : 'NO'),
+        sanitizeCsvCell(selectedCount),
+        sanitizeCsvCell(`${pct}%`),
+      ].join(','));
+    });
+  });
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+}
+
+// ============================================================================
+// 7. Individual Student Performance CSV Export
+// ============================================================================
+
+export function generateIndividualStudentPerformanceCsv(
+  studentReport: StudentAssessmentDetailedReport
+): string {
+  const summaryLines = [
+    `"Candidate Performance Report - KITS-EOS"`,
+    `"Candidate Name",${sanitizeCsvCell(studentReport.student_name)}`,
+    `"Roll Number",${sanitizeCsvCell(studentReport.roll_number)}`,
+    `"College / Institute",${sanitizeCsvCell(studentReport.college)}`,
+    `"Department",${sanitizeCsvCell(studentReport.department)}`,
+    `"Assessment",${sanitizeCsvCell(studentReport.assessment_title)}`,
+    `"Attempt Status",${sanitizeCsvCell(studentReport.status)}`,
+    `"Official Rank",${sanitizeCsvCell(studentReport.rank ?? 'Unranked')}`,
+    `"Total Score",${sanitizeCsvCell(studentReport.total_score)}`,
+    `"Question Points",${sanitizeCsvCell(studentReport.question_points)}`,
+    `"Score Percentage",${sanitizeCsvCell(`${studentReport.percentage.toFixed(1)}%`)}`,
+    `"Result",${sanitizeCsvCell(studentReport.is_passed ? 'PASSED' : 'FAILED')}`,
+    `"Correct Answers",${sanitizeCsvCell(studentReport.correct_count)}`,
+    `"Wrong Answers",${sanitizeCsvCell(studentReport.wrong_count)}`,
+    `"Skipped Questions",${sanitizeCsvCell(studentReport.skipped_count)}`,
+    `"Elapsed Time (s)",${sanitizeCsvCell(studentReport.elapsed_seconds)}`,
+    '',
+    `"Question-by-Question Breakdown"`,
+    [
+      'Question Number',
+      'Question Text',
+      'Question Type',
+      'Points Possible',
+      'Candidate Answer',
+      'Correct Answer',
+      'Status',
+      'Points Awarded',
+    ].join(','),
+  ];
+
+  const breakdownRows: string[] = [];
+  (studentReport.question_breakdown || []).forEach((q, idx) => {
+    breakdownRows.push([
+      sanitizeCsvCell(idx + 1),
+      sanitizeCsvCell(q.question_text),
+      sanitizeCsvCell(q.question_type),
+      sanitizeCsvCell(q.points),
+      sanitizeCsvCell(q.selected_answer),
+      sanitizeCsvCell(q.correct_answer || 'Confidential'),
+      sanitizeCsvCell(q.is_correct ? 'CORRECT' : 'WRONG'),
+      sanitizeCsvCell(q.points_awarded),
+    ].join(','));
+  });
+
+  return '\uFEFF' + [...summaryLines, ...breakdownRows].join('\r\n');
 }

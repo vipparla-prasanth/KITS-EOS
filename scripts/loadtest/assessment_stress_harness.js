@@ -33,8 +33,8 @@ const args = process.argv.slice(2);
 const vusArgIndex = args.indexOf('--vus');
 const TARGET_VUS = vusArgIndex !== -1 ? parseInt(args[vusArgIndex + 1], 10) : 50;
 
-if (![50, 100, 250, 300].includes(TARGET_VUS)) {
-  console.warn(`[WARN] Requested ${TARGET_VUS} VUs. Recommended standard tiers are 50, 100, 250, or 300.`);
+if (![50, 100, 250, 300, 500].includes(TARGET_VUS)) {
+  console.warn(`[WARN] Requested ${TARGET_VUS} VUs. Recommended standard tiers are 50, 100, 250, 300, or 500.`);
 }
 
 console.log('='.repeat(70));
@@ -99,8 +99,9 @@ async function runVirtualUser(vuIndex) {
     }
     const attemptId = startData.attempt_id;
 
-    // 3. Question Navigation & Autosaves (Answer 25 questions randomly)
-    const questionsToAnswer = 25;
+    // 3. Question Navigation & Autosaves (Each candidate answers at least 5 of 10 questions)
+    const questionsPoolSize = 10;
+    const questionsToAnswer = Math.floor(Math.random() * 6) + 5; // 5 to 10 questions
     for (let q = 1; q <= questionsToAnswer; q++) {
       const qId = `b0000000-0000-0000-0000-${String(q).padStart(12, '0')}`;
       const optId = `c0000000-0000-0000-0001-${String(q).padStart(12, '0')}`;

@@ -4,6 +4,7 @@ import type {
   ResultEligibleCandidate, 
   PublishedResultCorrectionPreview 
 } from '@kits-eos/shared/src/types/models';
+import { CandidateCombobox } from './CandidateCombobox';
 import { 
   X, 
   AlertTriangle, 
@@ -270,19 +271,16 @@ export const CorrectPublishedResultModal: React.FC<CorrectPublishedResultModalPr
                     </span>
                   </div>
 
-                  <select
-                    value={selectedWinnerId}
-                    onChange={(e) => setSelectedWinnerId(e.target.value)}
+                  <CandidateCombobox
+                    candidates={candidates}
+                    selectedId={selectedWinnerId}
+                    onSelect={(id) => setSelectedWinnerId(id)}
+                    disabledTeamIds={new Set([selectedRunnerId, selectedThirdId].filter(Boolean))}
+                    rankNumber={1}
+                    rankLabel="Winner"
+                    placeholder="Search Winner candidate / team..."
                     disabled={isLoadingCandidates}
-                    className="w-full px-3.5 py-2.5 bg-white border border-amber-300 rounded-xl font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer text-xs"
-                  >
-                    <option value="">Select Winner...</option>
-                    {candidates.map((c) => (
-                      <option key={c.team_id} value={c.team_id} disabled={c.team_id === selectedRunnerId || c.team_id === selectedThirdId}>
-                        {c.team_name} {c.is_team ? `(Leader: ${c.leader_name} • ${c.leader_college})` : `(${c.leader_college})`}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 {/* 2. Runner-Up Selection */}
@@ -302,19 +300,16 @@ export const CorrectPublishedResultModal: React.FC<CorrectPublishedResultModalPr
                       Only 1 competitor attended. Runner-Up is not applicable.
                     </div>
                   ) : (
-                    <select
-                      value={selectedRunnerId}
-                      onChange={(e) => setSelectedRunnerId(e.target.value)}
+                    <CandidateCombobox
+                      candidates={candidates}
+                      selectedId={selectedRunnerId}
+                      onSelect={(id) => setSelectedRunnerId(id)}
+                      disabledTeamIds={new Set([selectedWinnerId, selectedThirdId].filter(Boolean))}
+                      rankNumber={2}
+                      rankLabel="Runner-Up"
+                      placeholder="Search Runner-Up candidate / team..."
                       disabled={isLoadingCandidates}
-                      className="w-full px-3.5 py-2.5 bg-white border border-blue-300 rounded-xl font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer text-xs"
-                    >
-                      <option value="">Select Runner-Up...</option>
-                      {candidates.map((c) => (
-                        <option key={c.team_id} value={c.team_id} disabled={c.team_id === selectedWinnerId || c.team_id === selectedThirdId}>
-                          {c.team_name} {c.is_team ? `(Leader: ${c.leader_name} • ${c.leader_college})` : `(${c.leader_college})`}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   )}
                 </div>
 
@@ -330,19 +325,16 @@ export const CorrectPublishedResultModal: React.FC<CorrectPublishedResultModalPr
                     </span>
                   </div>
 
-                  <select
-                    value={selectedThirdId}
-                    onChange={(e) => setSelectedThirdId(e.target.value)}
+                  <CandidateCombobox
+                    candidates={candidates}
+                    selectedId={selectedThirdId}
+                    onSelect={(id) => setSelectedThirdId(id)}
+                    disabledTeamIds={new Set([selectedWinnerId, selectedRunnerId].filter(Boolean))}
+                    rankNumber={3}
+                    rankLabel="3rd Place"
+                    placeholder="Search 3rd Place candidate / team (Optional)..."
                     disabled={isLoadingCandidates}
-                    className="w-full px-3.5 py-2.5 bg-white border border-purple-300 rounded-xl font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer text-xs"
-                  >
-                    <option value="">None / Skipped</option>
-                    {candidates.map((c) => (
-                      <option key={c.team_id} value={c.team_id} disabled={c.team_id === selectedWinnerId || c.team_id === selectedRunnerId}>
-                        {c.team_name} {c.is_team ? `(Leader: ${c.leader_name} • ${c.leader_college})` : `(${c.leader_college})`}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               </div>
 

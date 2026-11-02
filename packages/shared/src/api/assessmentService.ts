@@ -10,6 +10,9 @@ import type {
   AssessmentRevision,
   AssessmentRevisionStatusResponse,
   AssessmentLiveHostSnapshot,
+  AssessmentReportData,
+  QuestionResponseDetails,
+  StudentAssessmentDetailedReport,
 } from '../types/models';
 import { extractErrorMessage } from '../utils/errorUtils';
 
@@ -19,6 +22,8 @@ export interface SaveQuestionPayload {
   question_text: string;
   question_type: QuestionType;
   points: number;
+  time_limit_seconds?: number;
+  is_manual_timer?: boolean;
   options?: Array<{ option_text: string; is_correct: boolean }>;
   correct_boolean?: boolean | null;
   explanation?: string | null;
@@ -57,6 +62,7 @@ export const assessmentService = {
         description: payload.description?.trim() || '',
         instructions: payload.instructions?.trim() || '',
         duration_minutes: payload.duration_minutes || 60,
+        total_questions_count: payload.total_questions_count !== undefined ? Number(payload.total_questions_count) : 10,
         start_time: payload.start_time,
         end_time: payload.end_time,
         passing_percentage: payload.passing_percentage ?? 40.0,
@@ -65,6 +71,9 @@ export const assessmentService = {
         randomize_options: Boolean(payload.randomize_options),
         event_id: payload.event_id || null,
         sub_event_id: payload.sub_event_id || null,
+        eligible_year: payload.eligible_year || null,
+        eligible_department: payload.eligible_department || null,
+        eligible_section: payload.eligible_section || null,
         status: 'DRAFT',
         created_by: user?.id || null,
       })
@@ -89,7 +98,17 @@ export const assessmentService = {
       p_randomize_options: Boolean(payload.randomize_options),
       p_event_id: payload.event_id || null,
       p_sub_event_id: payload.sub_event_id || null,
+      p_eligible_year: payload.eligible_year || null,
+      p_eligible_department: payload.eligible_department || null,
+      p_eligible_section: payload.eligible_section || null,
     });
+
+    if (!error && payload.total_questions_count !== undefined) {
+      await supabase
+        .from('assessments')
+        .update({ total_questions_count: Number(payload.total_questions_count) })
+        .eq('id', id);
+    }
 
     return { data, error };
   },
@@ -169,7 +188,11 @@ export const assessmentService = {
   },
 
   async saveQuestionAndOptions(payload: SaveQuestionPayload): Promise<{ data: any; error: any }> {
-    const { data, error } = await supabase.rpc('admin_save_question_and_options', {
+    const timeLimit = payload.time_limit_seconds && payload.time_limit_seconds > 0
+      ? Math.round(Number(payload.time_limit_seconds))
+      : 60;
+
+    let { data, error } = await supabase.rpc('admin_save_question_and_options', {
       p_assessment_id: payload.assessment_id,
       p_question_id: payload.question_id || null,
       p_question_text: payload.question_text.trim(),
@@ -177,7 +200,36 @@ export const assessmentService = {
       p_points: payload.points,
       p_options: payload.question_type === 'MCQ' ? payload.options || [] : null,
       p_correct_boolean: payload.question_type === 'TRUE_FALSE' ? payload.correct_boolean ?? null : null,
+      p_time_limit_seconds: timeLimit,
     });
+
+    if (error && (error.message?.includes('p_time_limit_seconds') || error.code === 'PGRST202')) {
+      const fallback = await supabase.rpc('admin_save_question_and_options', {
+        p_assessment_id: payload.assessment_id,
+        p_question_id: payload.question_id || null,
+        p_question_text: payload.question_text.trim(),
+        p_question_type: payload.question_type,
+        p_points: payload.points,
+        p_options: payload.question_type === 'MCQ' ? payload.options || [] : null,
+        p_correct_boolean: payload.question_type === 'TRUE_FALSE' ? payload.correct_boolean ?? null : null,
+      });
+      data = fallback.data;
+      error = fallback.error;
+    }
+
+    if (!error) {
+      const qId = data?.question_id || payload.question_id;
+      if (qId) {
+        const updateObj: Record<string, any> = { time_limit_seconds: timeLimit };
+        if (payload.is_manual_timer !== undefined) {
+          updateObj.is_manual_timer = Boolean(payload.is_manual_timer);
+        }
+        await supabase
+          .from('assessment_questions')
+          .update(updateObj)
+          .eq('id', qId);
+      }
+    }
 
     return { data, error };
   },
@@ -189,6 +241,32 @@ export const assessmentService = {
       .eq('id', questionId);
 
     return { error };
+  },
+
+  async reorderAssessmentQuestions(
+    assessmentId: string,
+    orderedQuestionIds: string[]
+  ): Promise<{ data: any | null; error: any }> {
+    const { data, error } = await supabase.rpc('admin_reorder_assessment_questions', {
+      p_assessment_id: assessmentId,
+      p_question_ids: orderedQuestionIds,
+    });
+
+    if (error) {
+      // Fallback: direct table updates if RPC is pending
+      const updates = orderedQuestionIds.map((id, index) =>
+        supabase
+          .from('assessment_questions')
+          .update({ sort_order: index + 1, updated_at: new Date().toISOString() })
+          .eq('id', id)
+          .eq('assessment_id', assessmentId)
+      );
+      const results = await Promise.all(updates);
+      const failed = results.find((r) => r.error);
+      return { data: { success: !failed }, error: failed ? failed.error : null };
+    }
+
+    return { data, error: null };
   },
 
   async getAdminAttempts(assessmentId: string, coordinatorToken?: string): Promise<{ data: any[] | null; error: any }> {
@@ -268,6 +346,25 @@ export const assessmentService = {
       .eq('assessment_id', assessmentId)
       .eq('student_id', userId)
       .maybeSingle();
+
+    return { data, error };
+  },
+
+  async getMyAttempts(): Promise<{ data: AssessmentAttempt[] | null; error: any }> {
+    let userId: string | null = null;
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user?.id) {
+      userId = sessionData.session.user.id;
+    } else {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return { data: null, error: new Error('Authentication required') };
+      userId = user.id;
+    }
+
+    const { data, error } = await supabase
+      .from('assessment_attempts')
+      .select('*')
+      .eq('student_id', userId);
 
     return { data, error };
   },
@@ -357,8 +454,33 @@ export const assessmentService = {
     attemptId: string,
     questionId: string,
     selectedOptionId?: string | null,
-    selectedBoolean?: boolean | null
+    selectedBoolean?: boolean | null,
+    clientRevision?: number | null
   ): Promise<{ data: any; error: any }> {
+    if (clientRevision !== undefined && clientRevision !== null) {
+      const { data, error } = await supabase.rpc('student_autosave_answer', {
+        p_attempt_id: attemptId,
+        p_question_id: questionId,
+        p_selected_option_id: selectedOptionId || null,
+        p_selected_boolean: selectedBoolean !== undefined ? selectedBoolean : null,
+        p_client_revision: clientRevision,
+      });
+
+      // Backward compatibility: If migration 136 is not yet applied on remote Supabase,
+      // PostgREST returns PGRST202 (Could not find the function in schema cache).
+      // Fallback transparently to the 4-parameter signature.
+      if (error && (error.code === 'PGRST202' || error.message?.includes('schema cache'))) {
+        return supabase.rpc('student_autosave_answer', {
+          p_attempt_id: attemptId,
+          p_question_id: questionId,
+          p_selected_option_id: selectedOptionId || null,
+          p_selected_boolean: selectedBoolean !== undefined ? selectedBoolean : null,
+        });
+      }
+
+      return { data, error };
+    }
+
     const { data, error } = await supabase.rpc('student_autosave_answer', {
       p_attempt_id: attemptId,
       p_question_id: questionId,
@@ -382,6 +504,10 @@ export const assessmentService = {
     const { data, error } = await supabase.rpc('student_submit_attempt', {
       p_attempt_id: attemptId,
     });
+
+    if (!error && data && data.success === false) {
+      return { data, error: new Error(data.message || 'Submission rejected by server.') };
+    }
 
     return { data, error };
   },
@@ -573,6 +699,7 @@ export const assessmentService = {
           terminated_count: Number(data.overview?.terminated_count) || 0,
           not_started_count: Number(data.overview?.not_started_count) || 0,
           completion_rate: Number(data.overview?.completion_rate) || 0,
+          answers_released: Boolean(data.overview?.answers_released),
         },
         participants: Array.isArray(data.participants) ? data.participants : [],
         question_progress: Array.isArray(data.question_progress) ? data.question_progress : [],
@@ -757,7 +884,7 @@ export const assessmentService = {
   async getAssessmentReport(
     assessmentId: string,
     coordinatorToken?: string
-  ): Promise<{ data: any | null; error: any }> {
+  ): Promise<{ data: AssessmentReportData | null; error: any }> {
     const { data, error } = await supabase.rpc('get_assessment_report', {
       p_assessment_id: assessmentId,
       p_coordinator_token: coordinatorToken || null,
@@ -772,6 +899,102 @@ export const assessmentService = {
         data: null,
         error: new Error(data.message || 'Failed to generate assessment report.'),
       };
+    }
+
+    if (data && typeof data === 'object') {
+      const normalized: AssessmentReportData = {
+        assessment: {
+          id: data.assessment?.id || assessmentId,
+          title: data.assessment?.title || 'Assessment Report',
+          description: data.assessment?.description || '',
+          instructions: data.assessment?.instructions || '',
+          status: data.assessment?.status || 'CLOSED',
+          duration_minutes: Number(data.assessment?.duration_minutes) || 0,
+          start_time: data.assessment?.start_time || new Date().toISOString(),
+          end_time: data.assessment?.end_time || new Date().toISOString(),
+          actual_start_time: data.assessment?.actual_start_time || data.assessment?.start_time || new Date().toISOString(),
+          actual_end_time: data.assessment?.actual_end_time || data.assessment?.end_time || new Date().toISOString(),
+          passing_percentage: Number(data.assessment?.passing_percentage) || 40,
+          total_questions_count: Number(data.assessment?.total_questions_count) || (Array.isArray(data.questions) ? data.questions.length : 0),
+          total_points: Number(data.assessment?.total_points) || 0,
+          report_finalized_at: data.assessment?.report_finalized_at || new Date().toISOString(),
+          closed_at: data.assessment?.closed_at || null,
+          closed_by: data.assessment?.closed_by || null,
+          is_closed: Boolean(data.assessment?.is_closed || data.assessment?.status === 'CLOSED'),
+        },
+        summary: {
+          total_eligible: Number(data.summary?.total_eligible ?? data.summary?.eligible_candidates_count) || 0,
+          total_participants: Number(data.summary?.total_participants ?? data.summary?.total_attempts ?? data.summary?.participants_count) || 0,
+          completed_attempts: Number(data.summary?.completed_attempts ?? data.summary?.submitted_count ?? data.summary?.completed_count) || 0,
+          expired_attempts: Number(data.summary?.expired_attempts ?? data.summary?.expired_count) || 0,
+          terminated_attempts: Number(data.summary?.terminated_attempts ?? data.summary?.terminated_count) || 0,
+          in_progress_attempts: Number(data.summary?.in_progress_attempts ?? data.summary?.in_progress_count) || 0,
+          completion_rate: Number(data.summary?.completion_rate ?? data.summary?.completion_rate_percentage) || 0,
+          avg_academic_score: Number(data.summary?.avg_academic_score ?? data.summary?.average_score) || 0,
+          avg_academic_percentage: Number(data.summary?.avg_academic_percentage ?? data.summary?.pass_percentage) || 0,
+          highest_academic_score: Number(data.summary?.highest_academic_score ?? data.summary?.highest_score) || 0,
+          lowest_academic_score: Number(data.summary?.lowest_academic_score ?? data.summary?.lowest_score) || 0,
+          avg_eos_points: 0,
+          highest_eos_points: 0,
+          avg_response_time_seconds: Number(data.summary?.avg_response_time_seconds) || 0,
+          total_answers_submitted: Number(data.summary?.total_answers_submitted) || 0,
+          total_correct_answers: Number(data.summary?.total_correct_answers) || 0,
+          avg_accuracy_percentage: Number(data.summary?.avg_accuracy_percentage ?? data.summary?.accuracy_percentage) || 0,
+        },
+        students: Array.isArray(data.students)
+          ? data.students.map((st: any, idx: number) => ({
+              rank: st.rank ?? (idx + 1),
+              student_id: st.student_id || st.user_id || '',
+              student_name: st.student_name || 'Anonymous Student',
+              roll_number: st.roll_number || '',
+              college_name: st.college_name || st.college || 'KITS',
+              email: st.email || null,
+              attempt_id: st.attempt_id || '',
+              attempt_status: st.attempt_status || 'SUBMITTED',
+              academic_score: Number(st.academic_score ?? st.score) || 0,
+              max_score: Number(st.max_score) || Number(data.assessment?.total_points) || 0,
+              academic_percentage: Number(st.academic_percentage) || 0,
+              eos_points: 0,
+              strike_count: Number(st.strike_count) || 0,
+              correct_count: Number(st.correct_count ?? st.correct_answers_count) || 0,
+              incorrect_count: Number(st.incorrect_count) || 0,
+              unanswered_count: Number(st.unanswered_count) || 0,
+              total_response_time_seconds: Number(st.total_response_time_seconds) || 0,
+              started_at: st.started_at || new Date().toISOString(),
+              submitted_at: st.submitted_at || null,
+              is_passed: Boolean(st.is_passed),
+              department: st.department || '—',
+              year_of_study: st.year_of_study || '—',
+              section: st.section || '—',
+            }))
+          : [],
+        questions: Array.isArray(data.questions)
+          ? data.questions.map((q: any, idx: number) => ({
+              question_id: q.question_id || q.id || `q-${idx}`,
+              question_number: q.question_number ?? (idx + 1),
+              sort_order: q.sort_order ?? (idx + 1),
+              question_text: q.question_text || `Question ${idx + 1}`,
+              question_type: q.question_type || 'MCQ',
+              points: Number(q.points) || 1,
+              time_limit_seconds: Number(q.time_limit_seconds) || 60,
+              total_responses: Number(q.total_responses) || 0,
+              correct_count: Number(q.correct_count) || 0,
+              incorrect_count: Number(q.incorrect_count) || 0,
+              unanswered_count: Number(q.unanswered_count) || 0,
+              correct_percentage: Number(q.correct_percentage) || 0,
+              incorrect_percentage: Number(q.incorrect_percentage) || 0,
+              avg_response_time_seconds: Number(q.avg_response_time_seconds) || 0,
+              is_difficult: Boolean(q.is_difficult || (Number(q.correct_percentage) > 0 && Number(q.correct_percentage) < 40)),
+              correct_answer_preview: q.correct_answer_preview || q.correct_answer_text || null,
+              options_breakdown: Array.isArray(q.options_breakdown ?? q.options_distribution)
+                ? (q.options_breakdown ?? q.options_distribution)
+                : [],
+            }))
+          : [],
+        feedback: data.feedback || null,
+        generated_at: data.generated_at || new Date().toISOString(),
+      };
+      return { data: normalized, error: null };
     }
 
     return { data, error: null };
@@ -795,6 +1018,108 @@ export const assessmentService = {
     }
 
     return { data, error: null };
+  },
+
+  async sweepExpiredAttempts(
+    assessmentId?: string
+  ): Promise<{ data: { success: boolean; expired_count: number; swept_at: string } | null; error: any }> {
+    const { data, error } = await supabase.rpc('sweep_expired_assessment_attempts', {
+      p_assessment_id: assessmentId || null,
+    });
+    return { data, error };
+  },
+
+  async submitAssessmentFeedback(payload: {
+    assessment_id: string;
+    attempt_id: string;
+    rating?: number;
+    rating_1?: number;
+    rating_2?: number;
+    rating_3?: number;
+    rating_4?: number;
+    rating_5?: number;
+    comments?: string;
+    feedback_text?: string;
+  }): Promise<{ data: any | null; error: any }> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return { data: null, error: new Error('Authentication required') };
+    }
+
+    const r1 = payload.rating_1 ?? payload.rating ?? 5;
+    const r2 = payload.rating_2 ?? payload.rating ?? 5;
+    const r3 = payload.rating_3 ?? payload.rating ?? 5;
+    const r4 = payload.rating_4 ?? payload.rating ?? 5;
+    const r5 = payload.rating_5 ?? payload.rating ?? 5;
+    const comment = payload.comments?.trim() || payload.feedback_text?.trim() || null;
+
+    try {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('student_submit_assessment_feedback', {
+        p_assessment_id: payload.assessment_id,
+        p_attempt_id: payload.attempt_id,
+        p_rating_1: r1,
+        p_rating_2: r2,
+        p_rating_3: r3,
+        p_rating_4: r4,
+        p_rating_5: r5,
+        p_comments: comment,
+      });
+      if (!rpcErr) return { data: rpcData, error: null };
+    } catch {
+      // Fall through to table upsert
+    }
+
+    const { data, error } = await supabase
+      .from('assessment_feedback')
+      .upsert({
+        assessment_id: payload.assessment_id,
+        attempt_id: payload.attempt_id,
+        student_id: user.id,
+        rating_1: r1,
+        rating_2: r2,
+        rating_3: r3,
+        rating_4: r4,
+        rating_5: r5,
+        comments: comment,
+      }, { onConflict: 'attempt_id' })
+      .select('*')
+      .maybeSingle();
+
+    return { data, error };
+  },
+
+  async getMyAssessmentFeedback(attemptId: string): Promise<{ data: any | null; error: any }> {
+    const { data, error } = await supabase
+      .from('assessment_feedback')
+      .select('*')
+      .eq('attempt_id', attemptId)
+      .maybeSingle();
+
+    return { data, error };
+  },
+
+  async getQuestionResponseDetails(
+    assessmentId: string,
+    questionId: string,
+    coordinatorToken?: string
+  ): Promise<{ data: QuestionResponseDetails | null; error: any }> {
+    const { data, error } = await supabase.rpc('admin_get_question_response_details', {
+      p_assessment_id: assessmentId,
+      p_question_id: questionId,
+      p_coordinator_token: coordinatorToken || null,
+    });
+    return { data, error };
+  },
+
+  async getStudentAssessmentDetailedReport(
+    attemptId: string,
+    coordinatorToken?: string
+  ): Promise<{ data: StudentAssessmentDetailedReport | null; error: any }> {
+    const { data, error } = await supabase.rpc('admin_get_student_assessment_report', {
+      p_attempt_id: attemptId,
+      p_coordinator_token: coordinatorToken || null,
+    });
+    return { data, error };
   },
 };
 

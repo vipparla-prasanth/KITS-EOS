@@ -55,6 +55,9 @@ export function CreateEvent() {
       isFirstRenderRef.current = false;
       return;
     }
+    const hasData = Boolean(name.trim() || description.trim() || bannerPath || startDate || endDate);
+    if (!hasData) return;
+
     triggerAutosave({
       name,
       description,

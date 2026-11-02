@@ -13,6 +13,7 @@ import {
   User
 } from 'lucide-react';
 
+
 interface VerificationResult {
   is_valid: boolean;
   message?: string;
@@ -32,6 +33,7 @@ interface VerificationResult {
   is_assessment?: boolean;
   award_type?: string;
   rank?: number;
+  rank_label?: string;
   score?: number;
   total_points?: number;
   percentage?: number;
@@ -239,11 +241,11 @@ export function PublicCertificateVerification() {
                         ? '3RD PLACE'
                         : 'PARTICIPATION CERTIFICATE'}
                     </span>
-                    {result.is_assessment && result.rank && (
+                    {result.is_assessment && result.rank ? (
                       <span className="text-[10px] text-gray-500 font-mono font-bold block">
                         Official Rank #{result.rank} • Score: {result.score}/{result.total_points} ({result.percentage}%)
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 

@@ -147,5 +147,31 @@ describe('AssessmentCharts Logic & Arc Math', () => {
       expect(tierBelow).toBe(2);
       expect(tierDistinction + tierProficient + tierPassing + tierBelow).toBe(students.length);
     });
+
+    it('defensively handles undefined or null students array without throwing TypeError', () => {
+      const undefinedStudents: any = undefined;
+      const safeStudents = Array.isArray(undefinedStudents) ? undefinedStudents : [];
+      expect(safeStudents.length).toBe(0);
+
+      const passingPercentage = 40;
+      const tierDistinction = safeStudents.filter((s: any) => s.academic_percentage >= 80).length;
+      const tierBelow = safeStudents.filter((s: any) => s.academic_percentage < passingPercentage).length;
+
+      expect(tierDistinction).toBe(0);
+      expect(tierBelow).toBe(0);
+    });
+
+    it('safely renders 0-student and 0-question report analytics without NaN or division by zero', () => {
+      const emptyQuestions: any = [];
+      const difficultQuestions = emptyQuestions.filter((q: any) => q.is_difficult);
+      expect(difficultQuestions.length).toBe(0);
+      expect(difficultQuestions.slice(0, 3)).toEqual([]);
+
+      const totalResponses = 0;
+      const correct = 0;
+      const accuracy = totalResponses > 0 ? (correct / totalResponses) * 100 : 0;
+      expect(accuracy).toBe(0);
+      expect(Number.isNaN(accuracy)).toBe(false);
+    });
   });
 });

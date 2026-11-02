@@ -69,27 +69,25 @@ export function resolveEventBannerSources(bannerPath?: string | null): BannerSou
 
   // 1. Flagship Event 1: INNOVATE WITH AI & IOT (ID: 1790926514075_109x9wc.png)
   if (trimmed.includes('1790926514075_109x9wc') || trimmed.toLowerCase().includes('innovatex')) {
+    const publicUrl = resolveEventBannerUrl(trimmed);
     return {
-      fallbackSrc: '/banners/innovatex_original.png',
-      webpSrcSet: '/banners/innovatex_480w.webp 480w, /banners/innovatex_800w.webp 800w, /banners/innovatex_1200w.webp 1200w',
-      avifSrcSet: '/banners/innovatex_800w.avif 800w',
+      fallbackSrc: publicUrl || '/banners/innovatex_original.png',
       sizes: DEFAULT_BANNER_SIZES,
-      aspectRatio: '2.92 / 1',
-      width: 556,
-      height: 190,
+      aspectRatio: '2172 / 724',
+      width: 2172,
+      height: 724,
     };
   }
 
   // 2. Flagship Event 2: GALA 2K27 (ID: 1788535164725_r8dg3yj.png)
   if (trimmed.includes('1788535164725_r8dg3yj') || trimmed.toLowerCase().includes('gala')) {
+    const publicUrl = resolveEventBannerUrl(trimmed);
     return {
-      fallbackSrc: '/banners/gala_original.png',
-      webpSrcSet: '/banners/gala_480w.webp 480w, /banners/gala_800w.webp 800w, /banners/gala_1200w.webp 1200w',
-      avifSrcSet: '/banners/gala_800w.avif 800w',
+      fallbackSrc: publicUrl || '/banners/gala_original.png',
       sizes: DEFAULT_BANNER_SIZES,
-      aspectRatio: '2.92 / 1',
-      width: 556,
-      height: 190,
+      aspectRatio: '3168 / 1344',
+      width: 3168,
+      height: 1344,
     };
   }
 
@@ -99,26 +97,12 @@ export function resolveEventBannerSources(bannerPath?: string | null): BannerSou
     return null;
   }
 
-  // Supabase Image Transformation API (CDN on the fly)
-  if (publicUrl.includes('/storage/v1/object/public/events/')) {
-    const renderBase = publicUrl.replace('/storage/v1/object/public/events/', '/storage/v1/render/image/public/events/');
-    return {
-      fallbackSrc: publicUrl,
-      webpSrcSet: `${renderBase}?width=480&quality=80&format=webp 480w, ${renderBase}?width=800&quality=80&format=webp 800w, ${renderBase}?width=1200&quality=80&format=webp 1200w`,
-      avifSrcSet: `${renderBase}?width=800&quality=80&format=avif 800w`,
-      sizes: DEFAULT_BANNER_SIZES,
-      aspectRatio: '2.92 / 1',
-      width: 556,
-      height: 190,
-    };
-  }
-
   return {
     fallbackSrc: publicUrl,
     sizes: DEFAULT_BANNER_SIZES,
-    aspectRatio: '2.92 / 1',
-    width: 556,
-    height: 190,
+    aspectRatio: '16 / 9',
+    width: 1200,
+    height: 675,
   };
 }
 

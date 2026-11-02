@@ -23,8 +23,19 @@ import {
   FileText,
   ExternalLink,
   Trash2,
-  AlertTriangle
+  AlertTriangle,
+  Mail,
+  Copy,
+  Check,
+  Send,
+  X
 } from 'lucide-react';
+import { 
+  validateStudentEmail,
+  validateAccountReplacementReason,
+  getRegisteredEmailBadge,
+  type StudentAccountReplacementRequest
+} from '../utils/studentEmailLogic';
 
 function validateIndianMobile(raw: string): { valid: boolean; cleaned: string; error?: string } {
   const digits = raw.replace(/\D/g, '');
@@ -85,8 +96,123 @@ export function Profile() {
   const [isDeactivating, setIsDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
 
+  // Registered Email & Account Replacement State
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [replacementRequest, setReplacementRequest] = useState<StudentAccountReplacementRequest | null>(null);
+  const [canSubmitReplacement, setCanSubmitReplacement] = useState(true);
+  const [isReplacementModalOpen, setIsReplacementModalOpen] = useState(false);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [replacementReason, setReplacementReason] = useState('');
+  const [replacementError, setReplacementError] = useState<string | null>(null);
+  const [replacementSuccess, setReplacementSuccess] = useState<string | null>(null);
+  const [isSubmittingReplacement, setIsSubmittingReplacement] = useState(false);
+  const [isCancellingReplacement, setIsCancellingReplacement] = useState(false);
+
   const isNameLocked = Boolean(profile?.name_change_used);
   const isPrivacyAcknowledged = isPrivacyNoticeAcknowledged(profile, CURRENT_PRIVACY_NOTICE_VERSION);
+
+  const loadReplacementStatus = async () => {
+    if (!user) return;
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('student_get_account_replacement_status');
+      if (!rpcErr && data && data.success) {
+        setReplacementRequest(data.request || null);
+        setCanSubmitReplacement(Boolean(data.can_request));
+      }
+    } catch (err) {
+      console.warn('RPC student_get_account_replacement_status unavailable:', err);
+    }
+  };
+
+  useEffect(() => {
+    loadReplacementStatus();
+  }, [user]);
+
+  const handleCopyEmail = async () => {
+    const textToCopy = user?.email || '';
+    if (!textToCopy) return;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 2000);
+    } catch (err) {
+      console.error('Failed to copy email:', err);
+    }
+  };
+
+  const handleInitiateReplacement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setReplacementError(null);
+    setReplacementSuccess(null);
+
+    const emailValidation = validateStudentEmail(newEmailInput, user.email);
+    if (!emailValidation.valid) {
+      setReplacementError(emailValidation.error || 'Please enter a valid email address.');
+      return;
+    }
+
+    const reasonValidation = validateAccountReplacementReason(replacementReason);
+    if (!reasonValidation.valid) {
+      setReplacementError(reasonValidation.error || 'Please provide a clear reason.');
+      return;
+    }
+
+    setIsSubmittingReplacement(true);
+
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('student_request_account_replacement', {
+        p_requested_email: emailValidation.cleaned,
+        p_reason: reasonValidation.cleaned,
+      });
+
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'Failed to submit account replacement request.');
+      }
+
+      if (data && !data.success) {
+        throw new Error(data.message || 'Account replacement request rejected.');
+      }
+
+      setReplacementSuccess(
+        data?.message || 'Your account replacement request has been submitted for administrator review.'
+      );
+      await loadReplacementStatus();
+
+      setTimeout(() => {
+        setIsReplacementModalOpen(false);
+        setReplacementSuccess(null);
+        setNewEmailInput('');
+        setReplacementReason('');
+      }, 3000);
+    } catch (err: any) {
+      console.error('Account replacement submission failed:', err);
+      setReplacementError(err.message || 'Failed to request account replacement.');
+    } finally {
+      setIsSubmittingReplacement(false);
+    }
+  };
+
+  const handleCancelReplacement = async (requestId: string) => {
+    if (!requestId || isCancellingReplacement) return;
+    setIsCancellingReplacement(true);
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('student_cancel_account_replacement_request', {
+        p_request_id: requestId,
+      });
+
+      if (rpcErr) throw rpcErr;
+      if (data && !data.success) throw new Error(data.message);
+
+      await loadReplacementStatus();
+    } catch (err: any) {
+      console.error('Failed to cancel replacement request:', err);
+      alert(err.message || 'Failed to cancel request.');
+    } finally {
+      setIsCancellingReplacement(false);
+    }
+  };
 
   useEffect(() => {
     if (profile) {
@@ -375,6 +501,154 @@ export function Profile() {
               <input type="text" readOnly value={fullName} className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm cursor-not-allowed select-none focus:outline-none" />
             ) : (
               <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition" />
+            )}
+          </div>
+
+          {/* Registered Email Address Section (View-Only & Account Replacement) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="block uppercase text-[10px] font-extrabold tracking-wider text-gray-600">
+                Registered Email Address <span className="text-red-500">*</span>
+              </label>
+              <div className="flex items-center gap-2">
+                {(() => {
+                  const badgeInfo = getRegisteredEmailBadge(Boolean(user?.email_confirmed_at));
+                  return (
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${badgeInfo.badgeClass}`}>
+                      {badgeInfo.badge === 'VERIFIED' ? (
+                        <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Clock className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                      )}
+                      <span>{badgeInfo.badgeLabel}</span>
+                    </span>
+                  );
+                })()}
+                <span className="text-[10px] font-extrabold text-gray-500 bg-gray-50 px-2 py-0.5 rounded-md border border-gray-200">
+                  Permanent Identity
+                </span>
+              </div>
+            </div>
+
+            <div className="relative flex items-center">
+              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                <Mail className="w-4 h-4" />
+              </div>
+              <input
+                type="email"
+                readOnly
+                value={user?.email || ''}
+                className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 text-slate-800 font-medium rounded-xl text-sm select-all focus:outline-none"
+              />
+              <div className="absolute inset-y-0 right-0 pr-1.5 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleCopyEmail}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-gray-600 hover:text-gray-900 hover:bg-gray-200/70 transition cursor-pointer"
+                  title="Copy email to clipboard"
+                >
+                  {copiedEmail ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700 text-[11px]">Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="text-[11px] hidden sm:inline">Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Account Replacement Status Banner */}
+            {replacementRequest?.status === 'PENDING' && (
+              <div className="p-3 bg-amber-50/90 border border-amber-200 rounded-xl text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
+                <div className="flex items-start gap-2">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-amber-950">Account Replacement Request Pending</p>
+                    <p className="text-[11.5px] text-amber-800">
+                      Requested new email: <strong className="font-semibold text-amber-950">{replacementRequest.requested_new_email}</strong>
+                    </p>
+                    <p className="text-[10.5px] text-amber-700/90 mt-0.5">
+                      Your current email ({user?.email}) remains active and authoritative until an administrator reviews and completes the replacement.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isCancellingReplacement}
+                  onClick={() => handleCancelReplacement(replacementRequest.id)}
+                  className="shrink-0 text-xs font-bold text-amber-900 hover:text-red-700 underline cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingReplacement ? 'Cancelling...' : 'Cancel Request'}
+                </button>
+              </div>
+            )}
+
+            {replacementRequest?.status === 'APPROVED' && (
+              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2 animate-in fade-in">
+                <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-blue-950">Replacement Request Approved</p>
+                  <p className="text-[11.5px] text-blue-800">
+                    Your request to transition to <strong className="font-semibold text-blue-950">{replacementRequest.requested_new_email}</strong> was approved. Please register or sign in with your new email address to initialize your replacement account.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {replacementRequest?.status === 'REJECTED' && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-900">Previous Replacement Request Declined</p>
+                    <p className="text-[11.5px] text-slate-600">
+                      {replacementRequest.admin_notes || 'Declined during institutional administrator review.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewEmailInput('');
+                    setReplacementReason('');
+                    setReplacementError(null);
+                    setReplacementSuccess(null);
+                    setIsReplacementModalOpen(true);
+                  }}
+                  className="shrink-0 text-xs font-bold text-kits-red hover:underline cursor-pointer"
+                >
+                  Submit New Request
+                </button>
+              </div>
+            )}
+
+            {(!replacementRequest || replacementRequest.status === 'CANCELLED' || replacementRequest.status === 'COMPLETED') && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200/80 rounded-xl text-[11px] text-gray-500">
+                <div className="flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  <span>Email editing is disabled to protect event registrations and certificates.</span>
+                </div>
+                {canSubmitReplacement && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewEmailInput('');
+                      setReplacementReason('');
+                      setReplacementError(null);
+                      setReplacementSuccess(null);
+                      setIsReplacementModalOpen(true);
+                    }}
+                    className="text-xs font-bold text-kits-red hover:text-red-700 hover:underline cursor-pointer shrink-0"
+                  >
+                    Request Account Replacement
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -765,6 +1039,140 @@ export function Profile() {
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{isDeactivating ? 'Deactivating...' : 'Confirm Deactivation'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Account Replacement Request Modal */}
+      {isReplacementModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-gray-100">
+            <div className="flex items-center justify-between pb-1">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-red-50 text-kits-red flex items-center justify-center font-black border border-red-100">
+                  <Mail className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-gray-900 tracking-tight">Request Account Replacement</h3>
+                  <p className="text-xs text-gray-500 font-medium">Institutional Administrator Review</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsReplacementModalOpen(false);
+                  setReplacementError(null);
+                  setReplacementSuccess(null);
+                }}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-700 space-y-1">
+              <p className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Current Registered Email</p>
+              <p className="font-semibold text-gray-900 font-mono text-xs">{user?.email}</p>
+            </div>
+
+            <div className="p-3 bg-blue-50/70 border border-blue-100 rounded-2xl text-xs text-blue-900 space-y-1">
+              <p className="font-bold flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+                <span>Account Protection Policy</span>
+              </p>
+              <p className="text-[11px] text-blue-800 leading-relaxed">
+                Direct self-service email modification is disabled to ensure academic integrity and valid certificate issuance. Upon administrator review and approval, your academic record, event registrations, and certificates will be migrated to your new account.
+              </p>
+            </div>
+
+            {replacementSuccess && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                <span>{replacementSuccess}</span>
+              </div>
+            )}
+
+            {replacementError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                <span>{replacementError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleInitiateReplacement} className="space-y-4 pt-1">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Requested New Email Address <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    value={newEmailInput}
+                    onChange={(e) => {
+                      setNewEmailInput(e.target.value);
+                      if (replacementError) setReplacementError(null);
+                    }}
+                    placeholder="e.g. new.email@example.com"
+                    className="w-full pl-9 pr-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Reason for Replacement <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={replacementReason}
+                  onChange={(e) => {
+                    setReplacementReason(e.target.value);
+                    if (replacementError) setReplacementError(null);
+                  }}
+                  placeholder="Explain why you need to replace your registered email (e.g., college email changed, typo in original email)..."
+                  className="w-full p-2.5 border border-gray-300 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red resize-none"
+                />
+                <p className="text-[10px] text-gray-400 mt-0.5">Minimum 10 characters.</p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  disabled={isSubmittingReplacement}
+                  onClick={() => {
+                    setIsReplacementModalOpen(false);
+                    setReplacementError(null);
+                    setReplacementSuccess(null);
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReplacement || !newEmailInput.trim() || replacementReason.trim().length < 10}
+                  className="px-4 py-2 bg-kits-red text-white rounded-xl text-xs font-bold hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                >
+                  {isSubmittingReplacement ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5 animate-spin" />
+                      <span>Submitting Request...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Submit Replacement Request</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

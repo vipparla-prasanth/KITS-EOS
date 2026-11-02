@@ -48,20 +48,20 @@ INSERT INTO public.sub_events (
 ) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status;
 
 -- ----------------------------------------------------------------------------
--- 2. BENCHMARK ASSESSMENT CONTAINER (50 Questions, Speed Bonus Enabled)
+-- 2. BENCHMARK ASSESSMENT CONTAINER (50 Questions, Academic Scoring Only)
 -- ----------------------------------------------------------------------------
 INSERT INTO public.assessments (
     id, event_id, sub_event_id, title, description, instructions,
     duration_minutes, start_time, end_time, status, passing_percentage,
     total_questions_count, include_in_global_leaderboard,
-    randomize_questions, randomize_options, speed_bonus_config
+    randomize_questions, randomize_options
 ) VALUES (
     'a0000000-0000-0000-0000-000000000001',
     'e0000000-0000-0000-0000-000000000001',
     's0000000-0000-0000-0000-000000000001',
-    'KITS-EOS Concurrency Benchmark Assessment (300 VUs)',
+    'KITS-EOS Concurrency Benchmark Assessment (500 VUs)',
     'Synthetic stress test assessment designed to validate deadline stampede & autosave IOPS.',
-    'Answer all 50 questions. Questions feature non-linear Kahoot speed bonus points decay.',
+    'Answer all 50 questions. Pure academic marks. Answer all questions within the exam deadline.',
     30,
     now() - interval '1 hour',
     now() + interval '3 hours',
@@ -70,8 +70,7 @@ INSERT INTO public.assessments (
     50,
     true,
     false,
-    false,
-    '{"enabled": true, "max_eos_points": 1000, "default_time_limit_seconds": 30}'::jsonb
+    false
 ) ON CONFLICT (id) DO UPDATE
 SET status = 'PUBLISHED',
     total_questions_count = 50,
@@ -146,62 +145,13 @@ END;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 4. 300 SYNTHETIC STUDENT CANDIDATES (auth.users + public.users + profiles)
+-- 4. STUDENT ACCOUNTS PROVISIONING POLICY
 -- ----------------------------------------------------------------------------
-DO $$
-DECLARE
-    v_student_id UUID;
-    v_email TEXT;
-    v_roll TEXT;
-    v_name TEXT;
-    i INT;
-BEGIN
-    FOR i IN 1..300 LOOP
-        v_student_id := ('d0000000-0000-0000-0000-' || LPAD(i::text, 12, '0'))::UUID;
-        v_email := 'qa_student_' || LPAD(i::text, 3, '0') || '@kits-eos.test';
-        v_roll := '26QA' || LPAD(i::text, 4, '0');
-        v_name := 'QA Candidate ' || LPAD(i::text, 3, '0');
-
-        -- auth.users record (bypasses auth email confirmation in QA)
-        INSERT INTO auth.users (
-            id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at
-        ) VALUES (
-            v_student_id,
-            '00000000-0000-0000-0000-000000000000',
-            'authenticated',
-            'authenticated',
-            v_email,
-            extensions.crypt('QAPassword2026!', extensions.gen_salt('bf')),
-            now(),
-            '{"provider": "email", "providers": ["email"]}'::jsonb,
-            jsonb_build_object('full_name', v_name),
-            now(),
-            now()
-        ) ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;
-
-        -- public.users record
-        INSERT INTO public.users (id, email, role, status)
-        VALUES (v_student_id, v_email, 'STUDENT', 'ACTIVE')
-        ON CONFLICT (id) DO UPDATE SET status = 'ACTIVE';
-
-        -- public.student_profiles record
-        INSERT INTO public.student_profiles (
-            user_id, full_name, roll_number, college, department, year_of_study, phone, account_status
-        ) VALUES (
-            v_student_id,
-            v_name,
-            v_roll,
-            'KITS Akshar Testing Sandbox',
-            'COMPUTER_SCIENCE',
-            3,
-            '98000' || LPAD(i::text, 5, '0'),
-            'ACTIVE'
-        ) ON CONFLICT (user_id) DO UPDATE
-        SET full_name = EXCLUDED.full_name,
-            roll_number = EXCLUDED.roll_number;
-    END LOOP;
-END;
-$$;
+-- Per QA Architecture Policy, student accounts MUST NOT be seeded via direct SQL
+-- writes into auth.users with predetermined UUIDs.
+-- All 500 synthetic candidates must be provisioned via the real GoTrue signup,
+-- genuine OTP email verification, and onboarding RPC (scripts/loadtest/signup_and_verify_identities.cjs).
+-- This guarantees real Auth UUID generation, active password hashes, and proper trigger firing.
 
 -- ----------------------------------------------------------------------------
 -- 5. HOST COORDINATOR ACCOUNT & ASSIGNMENT

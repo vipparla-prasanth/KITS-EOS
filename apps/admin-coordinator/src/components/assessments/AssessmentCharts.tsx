@@ -71,6 +71,7 @@ export interface ChartSlice {
   color: string;
   secondaryLabel?: string;
   isCorrect?: boolean;
+  onClick?: () => void;
 }
 
 export interface DonutChartProps {
@@ -84,6 +85,7 @@ export interface DonutChartProps {
   legendPosition?: 'right' | 'bottom';
   className?: string;
   ariaLabel?: string;
+  onSliceClick?: (slice: ChartSlice, index: number) => void;
 }
 
 export function DonutChart({
@@ -97,6 +99,7 @@ export function DonutChart({
   legendPosition = 'right',
   className = '',
   ariaLabel = 'Data distribution chart',
+  onSliceClick,
 }: DonutChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const chartId = useId();
@@ -159,6 +162,7 @@ export function DonutChart({
             slicesWithAngles.map((slice) => {
               if (slice.val <= 0) return null;
               const isHovered = hoveredIdx === slice.index;
+              const isClickable = Boolean(slice.onClick || onSliceClick);
               const pathD = describeDonutArc(
                 center,
                 center,
@@ -173,7 +177,9 @@ export function DonutChart({
                   key={`${chartId}-${slice.index}`}
                   d={pathD}
                   fill={slice.color}
-                  className="transition-all duration-200 cursor-pointer focus:outline-none"
+                  className={`transition-all duration-200 focus:outline-none ${
+                    isClickable ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                  }`}
                   style={{
                     filter: isHovered ? 'drop-shadow(0 4px 6px rgba(0,0,0,0.15))' : 'none',
                     opacity: hoveredIdx !== null && !isHovered ? 0.6 : 1,
@@ -182,10 +188,26 @@ export function DonutChart({
                   onMouseLeave={() => setHoveredIdx(null)}
                   onFocus={() => setHoveredIdx(slice.index)}
                   onBlur={() => setHoveredIdx(null)}
-                  tabIndex={0}
-                  aria-label={`${slice.label}: ${slice.val} (${slice.percentage.toFixed(1)}%)`}
+                  onClick={() => {
+                    if (slice.onClick) slice.onClick();
+                    if (onSliceClick) onSliceClick(slice, slice.index);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (slice.onClick) slice.onClick();
+                      if (onSliceClick) onSliceClick(slice, slice.index);
+                    }
+                  }}
+                  tabIndex={isClickable ? 0 : undefined}
+                  role={isClickable ? 'button' : undefined}
+                  aria-label={`${slice.label}: ${slice.val} (${slice.percentage.toFixed(1)}%)${
+                    isClickable ? ' - Click to view student responses' : ''
+                  }`}
                 >
-                  <title>{`${slice.label}: ${slice.val} (${slice.percentage.toFixed(1)}%)`}</title>
+                  <title>{`${slice.label}: ${slice.val} (${slice.percentage.toFixed(1)}%)${
+                    isClickable ? ' (Click to inspect students)' : ''
+                  }`}</title>
                 </path>
               );
             })
@@ -240,22 +262,45 @@ export function DonutChart({
           {data.map((item, idx) => {
             const isHovered = hoveredIdx === idx;
             const pct = total > 0 ? ((item.value * 100) / total).toFixed(1) : '0.0';
+            const isClickable = Boolean(item.onClick || onSliceClick);
 
             return (
               <div
                 key={idx}
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
-                className={`flex items-center justify-between p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isHovered ? 'bg-gray-100/80 font-bold' : 'hover:bg-gray-50 text-gray-700'
+                onClick={() => {
+                  if (item.onClick) item.onClick();
+                  if (onSliceClick) onSliceClick(item, idx);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (item.onClick) item.onClick();
+                    if (onSliceClick) onSliceClick(item, idx);
+                  }
+                }}
+                tabIndex={isClickable ? 0 : undefined}
+                role={isClickable ? 'button' : undefined}
+                className={`flex items-center justify-between p-1.5 rounded-lg transition-colors ${
+                  isClickable ? 'cursor-pointer' : ''
+                } ${
+                  isHovered
+                    ? 'bg-gray-100/90 font-bold'
+                    : isClickable
+                    ? 'hover:bg-gray-50 text-gray-700'
+                    : 'text-gray-700'
                 }`}
+                title={isClickable ? `Click to view ${item.label.toLowerCase()} student responses` : undefined}
               >
                 <div className="flex items-center space-x-2 truncate pr-2">
                   <span
                     className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                     style={{ backgroundColor: item.color }}
                   />
-                  <span className="truncate text-xs">{item.label}</span>
+                  <span className={`truncate text-xs ${isClickable ? 'underline decoration-dotted underline-offset-2' : ''}`}>
+                    {item.label}
+                  </span>
                   {item.isCorrect && (
                     <span className="text-[10px] font-bold text-emerald-700 uppercase bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200">
                       ✓ Correct
@@ -377,6 +422,8 @@ export interface AccuracyDonutProps {
   size?: number;
   compact?: boolean;
   className?: string;
+  onCorrectClick?: () => void;
+  onIncorrectClick?: () => void;
 }
 
 export function AccuracyDonutChart({
@@ -388,6 +435,8 @@ export function AccuracyDonutChart({
   size = 140,
   compact = false,
   className = '',
+  onCorrectClick,
+  onIncorrectClick,
 }: AccuracyDonutProps) {
   const evaluatedTotal = correct + incorrect + unanswered;
   const total = totalResponses !== undefined ? totalResponses : evaluatedTotal;
@@ -398,11 +447,13 @@ export function AccuracyDonutChart({
       label: 'Correct',
       value: correct,
       color: '#10B981', // Emerald
+      onClick: onCorrectClick,
     },
     {
       label: 'Incorrect',
       value: incorrect,
       color: '#C8102E', // KITS Red
+      onClick: onIncorrectClick,
     },
     ...(unanswered > 0
       ? [
@@ -427,17 +478,43 @@ export function AccuracyDonutChart({
           showLegend={false}
           ariaLabel="Question accuracy donut chart"
         />
-        <div className="space-y-1 text-xs">
-          {data.map((d, i) => (
-            <div key={i} className="flex items-center space-x-2">
-              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: d.color }} />
-              <span className="text-gray-600 font-medium">{d.label}:</span>
-              <span className="font-mono font-bold text-gray-900">{d.value}</span>
-              <span className="text-gray-400 text-[10px]">
-                ({total > 0 ? ((d.value * 100) / total).toFixed(0) : 0}%)
-              </span>
-            </div>
-          ))}
+        <div className="space-y-1.5 text-xs">
+          {data.map((d, i) => {
+            const isClickable = Boolean(d.onClick);
+            const content = (
+              <div className="flex items-center space-x-2">
+                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: d.color }} />
+                <span className={`text-gray-600 font-medium ${isClickable ? 'group-hover:text-gray-900 group-hover:underline' : ''}`}>
+                  {d.label}:
+                </span>
+                <span className="font-mono font-bold text-gray-900">{d.value}</span>
+                <span className="text-gray-400 text-[10px]">
+                  ({total > 0 ? ((d.value * 100) / total).toFixed(0) : 0}%)
+                </span>
+                {isClickable && (
+                  <span className="text-[10px] text-gray-400 group-hover:text-gray-700 font-medium px-1 bg-gray-100 rounded">
+                    Inspect
+                  </span>
+                )}
+              </div>
+            );
+
+            return isClickable ? (
+              <button
+                key={i}
+                type="button"
+                onClick={d.onClick}
+                className="group flex items-center p-1 -m-1 rounded-lg hover:bg-gray-100 transition cursor-pointer text-left focus:outline-none focus:ring-1 focus:ring-gray-300"
+                title={`Click to view students who answered ${d.label.toLowerCase()}`}
+              >
+                {content}
+              </button>
+            ) : (
+              <div key={i} className="p-1 -m-1">
+                {content}
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -604,13 +681,14 @@ export function PerformanceDistributionCard({
   passingPercentage = 40,
   className = '',
 }: PerformanceDistributionProps) {
-  const total = students.length;
+  const safeStudents = Array.isArray(students) ? students : [];
+  const total = safeStudents.length;
 
   // Group into standard academic achievement tiers
-  const tier90_100 = students.filter((s) => s.academic_percentage >= 80).length;
-  const tier70_89 = students.filter((s) => s.academic_percentage >= 60 && s.academic_percentage < 80).length;
-  const tierPass = students.filter((s) => s.academic_percentage >= passingPercentage && s.academic_percentage < 60).length;
-  const tierBelow = students.filter((s) => s.academic_percentage < passingPercentage).length;
+  const tier90_100 = safeStudents.filter((s) => s.academic_percentage >= 80).length;
+  const tier70_89 = safeStudents.filter((s) => s.academic_percentage >= 60 && s.academic_percentage < 80).length;
+  const tierPass = safeStudents.filter((s) => s.academic_percentage >= passingPercentage && s.academic_percentage < 60).length;
+  const tierBelow = safeStudents.filter((s) => s.academic_percentage < passingPercentage).length;
 
   const tiers: PerformanceTier[] = [
     {
