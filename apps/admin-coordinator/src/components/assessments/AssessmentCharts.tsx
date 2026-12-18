@@ -334,53 +334,53 @@ export interface StatusDistributionProps {
   title?: string;
   subtitle?: string;
   className?: string;
+  onStatusClick?: (status: 'SUBMITTED' | 'IN_PROGRESS' | 'EXPIRED' | 'TERMINATED' | 'ALL') => void;
 }
 
 export function StatusDistributionDonut({
   completed,
   inProgress,
-  notStarted = 0,
+  notStarted: _notStarted,
   terminated = 0,
   expired = 0,
-  totalEligible,
-  title = 'Candidate Participation & Status',
-  subtitle = 'Live distribution across official candidate statuses',
+  totalEligible: _totalEligible,
+  title = 'Assessment Session Status Distribution',
+  subtitle = 'Live distribution across participating candidate statuses',
   className = '',
+  onStatusClick,
 }: StatusDistributionProps) {
-  const terminatedTotal = terminated + expired;
-  const activeEvaluated = completed + inProgress + terminatedTotal;
-  const total = totalEligible && totalEligible > 0 ? totalEligible : activeEvaluated + notStarted;
+  // Pure actual participation total
+  const total = inProgress + completed + expired + terminated;
 
   const data: ChartSlice[] = [
     {
-      label: 'Submitted / Completed',
-      value: completed,
-      color: '#10B981', // Emerald
-    },
-    {
+      id: 'IN_PROGRESS',
       label: 'In Progress',
       value: inProgress,
       color: '#F59E0B', // Amber
+      onClick: () => onStatusClick?.('IN_PROGRESS'),
     },
-    ...(notStarted > 0
-      ? [
-          {
-            label: 'Yet to Attempt',
-            value: notStarted,
-            color: '#94A3B8', // Slate / Neutral
-          },
-        ]
-      : []),
-    ...(terminatedTotal > 0
-      ? [
-          {
-            label: 'Terminated / Expired',
-            value: terminatedTotal,
-            color: '#C8102E', // KITS Brand Red
-            secondaryLabel: `${terminated} strikes, ${expired} timeout`,
-          },
-        ]
-      : []),
+    {
+      id: 'SUBMITTED',
+      label: 'Submitted / Completed',
+      value: completed,
+      color: '#10B981', // Emerald
+      onClick: () => onStatusClick?.('SUBMITTED'),
+    },
+    {
+      id: 'EXPIRED',
+      label: 'Expired',
+      value: expired,
+      color: '#64748B', // Slate
+      onClick: () => onStatusClick?.('EXPIRED'),
+    },
+    {
+      id: 'TERMINATED',
+      label: 'Terminated',
+      value: terminated,
+      color: '#C8102E', // KITS Brand Red
+      onClick: () => onStatusClick?.('TERMINATED'),
+    },
   ];
 
   return (
@@ -391,7 +391,7 @@ export function StatusDistributionDonut({
           <p className="text-[11px] text-gray-500">{subtitle}</p>
         </div>
         <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-blue-50 text-[#003366] border border-blue-200">
-          {total} Total Capacity
+          {total} Participants
         </span>
       </div>
 
@@ -400,10 +400,12 @@ export function StatusDistributionDonut({
         size={170}
         thickness={24}
         centerTitle={total}
-        centerSubtitle="Candidates"
+        centerSubtitle="Participants"
         showLegend={true}
         legendPosition="right"
+        emptyLabel="No Participants"
         ariaLabel="Assessment candidate status distribution chart"
+        onSliceClick={(slice) => slice.onClick?.()}
       />
     </div>
   );
@@ -424,6 +426,7 @@ export interface AccuracyDonutProps {
   className?: string;
   onCorrectClick?: () => void;
   onIncorrectClick?: () => void;
+  onUnansweredClick?: () => void;
 }
 
 export function AccuracyDonutChart({
@@ -437,30 +440,48 @@ export function AccuracyDonutChart({
   className = '',
   onCorrectClick,
   onIncorrectClick,
+  onUnansweredClick,
 }: AccuracyDonutProps) {
-  const evaluatedTotal = correct + incorrect + unanswered;
-  const total = totalResponses !== undefined ? totalResponses : evaluatedTotal;
-  const accuracyPct = total > 0 ? ((correct * 100) / total).toFixed(0) : '0';
+  const safeCorrect = Math.max(0, Number(correct) || 0);
+  const safeIncorrect = Math.max(0, Number(incorrect) || 0);
+  const safeUnanswered = Math.max(0, Number(unanswered) || 0);
+
+  // Evaluated cohort total: represents all evaluated candidates (Answered + Unanswered)
+  const evaluatedTotal = safeCorrect + safeIncorrect + safeUnanswered;
+
+  // Answered responses strictly equals Correct + Incorrect responses (never includes unanswered)
+  const answeredTotal = safeCorrect + safeIncorrect;
+
+  // Authoritative accuracy formula: (Correct Responses / Answered Responses) * 100
+  const accuracyPct = answeredTotal > 0
+    ? ((safeCorrect * 100) / answeredTotal).toFixed(0)
+    : '0';
+
+  // Denominator for slice proportion percentages (ensures slices sum cleanly to 100%)
+  const sliceDenominator = evaluatedTotal > 0
+    ? evaluatedTotal
+    : (totalResponses !== undefined && totalResponses > 0 ? totalResponses : 0);
 
   const data: ChartSlice[] = [
     {
       label: 'Correct',
-      value: correct,
+      value: safeCorrect,
       color: '#10B981', // Emerald
       onClick: onCorrectClick,
     },
     {
       label: 'Incorrect',
-      value: incorrect,
+      value: safeIncorrect,
       color: '#C8102E', // KITS Red
       onClick: onIncorrectClick,
     },
-    ...(unanswered > 0
+    ...(safeUnanswered > 0 || (safeCorrect === 0 && safeIncorrect === 0)
       ? [
           {
             label: 'Unanswered',
-            value: unanswered,
+            value: safeUnanswered,
             color: '#94A3B8', // Slate
+            onClick: onUnansweredClick,
           },
         ]
       : []),
@@ -489,7 +510,7 @@ export function AccuracyDonutChart({
                 </span>
                 <span className="font-mono font-bold text-gray-900">{d.value}</span>
                 <span className="text-gray-400 text-[10px]">
-                  ({total > 0 ? ((d.value * 100) / total).toFixed(0) : 0}%)
+                  ({sliceDenominator > 0 ? ((d.value * 100) / sliceDenominator).toFixed(0) : 0}%)
                 </span>
                 {isClickable && (
                   <span className="text-[10px] text-gray-400 group-hover:text-gray-700 font-medium px-1 bg-gray-100 rounded">
@@ -505,7 +526,7 @@ export function AccuracyDonutChart({
                 type="button"
                 onClick={d.onClick}
                 className="group flex items-center p-1 -m-1 rounded-lg hover:bg-gray-100 transition cursor-pointer text-left focus:outline-none focus:ring-1 focus:ring-gray-300"
-                title={`Click to view students who answered ${d.label.toLowerCase()}`}
+                title={`Click to inspect students who ${d.label === 'Unanswered' ? 'did not answer' : `answered ${d.label.toLowerCase()}`}`}
               >
                 {content}
               </button>
@@ -567,12 +588,14 @@ export interface OptionDistributionProps {
   }>;
   totalResponses: number;
   className?: string;
+  onOptionClick?: (optionId: string, optionText: string, letter: string, isCorrect?: boolean) => void;
 }
 
 export function OptionDistributionChart({
   options,
   totalResponses,
   className = '',
+  onOptionClick,
 }: OptionDistributionProps) {
   const chartData: ChartSlice[] = options.map((opt, idx) => {
     const letter = String.fromCharCode(65 + idx);
@@ -585,6 +608,7 @@ export function OptionDistributionChart({
       color: assignedColor,
       isCorrect: opt.is_correct,
       secondaryLabel: opt.option_text,
+      onClick: () => onOptionClick?.(opt.option_id, opt.option_text, letter, opt.is_correct),
     };
   });
 
@@ -609,6 +633,7 @@ export function OptionDistributionChart({
           centerSubtitle="Answers"
           showLegend={false}
           ariaLabel="Option selection distribution donut"
+          onSliceClick={(slice) => slice.onClick?.()}
         />
 
         {/* Option Legend with Text & Correct Indicator */}
@@ -622,13 +647,18 @@ export function OptionDistributionChart({
                 : '0.0';
 
             return (
-              <div
+              <button
+                type="button"
                 key={opt.option_id}
-                className={`p-2 rounded-lg border text-xs flex items-center justify-between transition-colors ${
+                onClick={() => onOptionClick?.(opt.option_id, opt.option_text, letter, opt.is_correct)}
+                className={`p-2 rounded-lg border text-xs flex items-center justify-between transition-all text-left w-full ${
+                  onOptionClick ? 'cursor-pointer hover:shadow-xs hover:border-gray-400' : ''
+                } ${
                   opt.is_correct
                     ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950 font-bold'
                     : 'bg-white border-gray-200 text-gray-700'
                 }`}
+                title={onOptionClick ? `Click to view candidates who chose Option ${letter}` : undefined}
               >
                 <div className="flex items-center space-x-2 truncate pr-2">
                   <span
@@ -646,7 +676,7 @@ export function OptionDistributionChart({
                 <div className="font-mono text-[11px] text-gray-700 flex-shrink-0 text-right">
                   <strong>{opt.selected_count}</strong> ({pct}%)
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>

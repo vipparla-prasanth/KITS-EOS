@@ -18,6 +18,7 @@ import {
 import type { CoordinatorAccessValidation } from '../../components/CoordinatorProtectedRoute';
 import { signOutCoordinator } from '../../utils/coordinatorSession';
 import { LogoutConfirmationModal } from '../../components/ui/LogoutConfirmationModal';
+import { EvalixLogo } from '@kits-eos/shared';
 
 export function CoordinatorAssignmentSelect() {
   const navigate = useNavigate();
@@ -92,24 +93,35 @@ export function CoordinatorAssignmentSelect() {
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           {/* Logo & Brand Identity */}
           <div className="flex items-center space-x-3 min-w-0">
-            <div className="w-10 h-10 flex-shrink-0 rounded-xl bg-white shadow-2xs border border-gray-200 p-1 flex items-center justify-center overflow-hidden">
+            {/* Institutional Emblem */}
+            <div className="w-10 h-10 flex-shrink-0 rounded-xl bg-white shadow-2xs border border-gray-200 p-1 flex items-center justify-center overflow-hidden" title="KITS Akshar Institute of Technology">
               <img
                 src="/college_logo.png"
-                alt="KITS Logo"
+                alt="KITS Institutional Logo"
                 className="object-contain w-full h-full"
               />
             </div>
+            {/* EVALIX Official Product Emblem */}
+            {hasAssessmentDuties && (
+              <EvalixLogo size="md" variant="emblem" shape="rounded" bordered />
+            )}
             <div className="min-w-0">
               <div className="flex items-center space-x-2">
                 <h1 className="text-sm sm:text-base font-black tracking-tight text-[#003366]">
-                  <span className="text-[#C8102E]">KITS</span>-EOS
+                  {coordinatorType === 'ASSESSMENT_COORDINATOR' ? (
+                    <>KITSA-<span className="text-[#C8102E]">EVALIX</span></>
+                  ) : (
+                    <><span className="text-[#C8102E]">KITS</span>-EOS</>
+                  )}
                 </h1>
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#003366] border border-blue-200">
                   Coordinator Central
                 </span>
               </div>
               <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate">
-                Assignment & Dashboard Selection
+                {coordinatorType === 'ASSESSMENT_COORDINATOR'
+                  ? 'Assessment Dashboard & Roster Selection'
+                  : 'Assignment & Dashboard Selection'}
               </p>
             </div>
           </div>
@@ -303,19 +315,17 @@ export function CoordinatorAssignmentSelect() {
         {hasAssessmentDuties && (
           <section className="space-y-4">
             <div className="flex items-center justify-between border-b border-gray-200/80 pb-3">
-              <div className="flex items-center space-x-2.5">
-                <div className="p-2 rounded-xl bg-blue-50 text-[#003366] border border-blue-100">
-                  <Radio className="w-5 h-5 animate-pulse text-[#003366]" />
-                </div>
+              <div className="flex items-center space-x-3">
+                <EvalixLogo size="md" variant="emblem" shape="rounded" bordered />
                 <div>
                   <h3 className="text-base sm:text-lg font-black text-gray-900 tracking-tight flex items-center gap-2">
-                    Assessment Live Host
+                    KITSA-EVALIX Assessment Operations
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#003366] border border-blue-200">
                       {assessmentAssignments.length > 0 ? `${assessmentAssignments.length} Assigned` : 'Host Mode'}
                     </span>
                   </h3>
                   <p className="text-xs text-gray-500">
-                    Real-time candidate telemetry, live leaderboard, proctoring violations, and early exam closure.
+                    KITSA-EVALIX Student Assessment Platform • Real-time candidate telemetry, live leaderboard, proctoring violations, and attempt oversight.
                   </p>
                 </div>
               </div>
@@ -386,7 +396,7 @@ export function CoordinatorAssignmentSelect() {
                           onClick={() => handleOpenAssessment(asm.id)}
                           className="flex-1 inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#003366] hover:bg-[#002244] text-white text-xs font-bold transition-colors shadow-2xs group-hover:shadow cursor-pointer"
                         >
-                          <span>{asm.status === 'CLOSED' ? 'Live Console' : 'Open Live Host'}</span>
+                          <span>Live Console</span>
                           <ChevronRight className="w-4 h-4 ml-1.5 group-hover:translate-x-0.5 transition-transform" />
                         </button>
                         <button
@@ -420,7 +430,7 @@ export function CoordinatorAssignmentSelect() {
                     className="inline-flex items-center px-4 py-2 bg-[#003366] hover:bg-[#002244] text-white text-xs font-bold rounded-xl transition shadow-2xs cursor-pointer"
                   >
                     <Radio className="w-3.5 h-3.5 mr-1.5" />
-                    Open Host Telemetry Console
+                    Open Live Console
                   </button>
                 </div>
               </div>

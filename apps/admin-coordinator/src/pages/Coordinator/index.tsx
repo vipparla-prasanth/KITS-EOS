@@ -43,13 +43,17 @@ import {
 import { CoordinatorResultDeclaration } from '../../components/coordinator/CoordinatorResultDeclaration';
 import type { Coordinator, CoordinatorAssignment } from '@kits-eos/shared/src/types/models';
 import { 
-  exportToExcel, 
+  exportToExcel,
+  exportToCSV,
   sortParticipantsCollegeAndAlphabetical, 
   REGISTRATION_ROSTER_HEADERS,
   COORDINATOR_OVERALL_REPORT_HEADERS,
+  TEAM_REGISTRATION_SUMMARY_HEADERS,
+  COMPLETE_TEAM_MEMBER_HEADERS,
   getRegistrationExportFilename 
 } from '@kits-eos/shared/src/utils/export';
 import type { ExcelExportSection } from '@kits-eos/shared/src/utils/export';
+import { ParticipantsDirectoryView } from '../../components/participants/ParticipantsDirectoryView';
 import { 
   resolveEffectiveEventStatus, 
   resolveEffectiveSubEventStatus 
@@ -59,6 +63,7 @@ import { LogoutConfirmationModal } from '../../components/ui/LogoutConfirmationM
 import { DigitalIdCardModal } from '../../components/credentials/DigitalIdCardModal';
 import { DownloadButton } from '../../components/ui/DownloadButton';
 import { ScopedAnalyticsView } from '../../components/analytics/ScopedAnalyticsView';
+import { EvalixLogo } from '@kits-eos/shared';
 
 interface GroupedEvent {
   id: string;
@@ -79,7 +84,7 @@ export function CoordinatorPortal() {
   // Navigation State
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedSubEventId, setSelectedSubEventId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'ATTENDANCE' | 'PAYMENTS' | 'DOCUMENTS' | 'ANALYTICS' | 'RESULTS'>('ATTENDANCE');
+  const [activeTab, setActiveTab] = useState<'ATTENDANCE' | 'PARTICIPANTS' | 'PAYMENTS' | 'DOCUMENTS' | 'ANALYTICS' | 'RESULTS'>('ATTENDANCE');
   const [resultSubEventStatus, setResultSubEventStatus] = useState<string | null>(null);
 
   // Operational Data for active Sub-event
@@ -681,8 +686,9 @@ export function CoordinatorPortal() {
         college: m.snapshot_college,
         dept: m.snapshot_department,
         year: m.snapshot_year,
-        email: m.email || '—',
-        phone: m.phone || '—',
+        section: m.snapshot_section || m.student_profiles?.section || '—',
+        email: m.snapshot_email || m.student_profiles?.email || m.email || '—',
+        phone: m.snapshot_phone || m.student_profiles?.phone || m.phone || '—',
         manualToken: m.manual_token || '—',
         qrIdentity: m.qr_identity || null,
         isAttended: isMemberAttended,
@@ -747,6 +753,7 @@ export function CoordinatorPortal() {
       p.rollNumber || '—',
       p.dept || '—',
       p.year ? `Year ${p.year}` : '—',
+      p.section || '—',
       p.college || 'KITS Akshar Institute of Technology',
       p.regCreatedAt ? formatDateTime12h(p.regCreatedAt) : '—',
       p.email || '—',
@@ -806,13 +813,90 @@ export function CoordinatorPortal() {
         subtitleInfo
       );
     } catch (err: any) {
-      console.error('Export error:', err);
-      setExportMessage({
-        type: 'error',
-        text: 'Failed to generate Excel export: ' + (err.message || 'Unknown error')
-      });
-      throw err;
+      console.error('Export failed:', err);
+      setExportMessage({ type: 'error', text: err.message || 'Export failed.' });
     }
+  };
+
+  const handleExportSubEventTeamSummary = async (format: 'excel' | 'csv') => {
+    if (filteredParticipants.length === 0) {
+      setExportMessage({ type: 'error', text: 'No participants match current filters to export.' });
+      return;
+    }
+    const regMap = new Map<string, any[]>();
+    filteredParticipants.forEach((p) => {
+      const list = regMap.get(p.regId) || [];
+      list.push(p);
+      regMap.set(p.regId, list);
+    });
+    const rows = Array.from(regMap.values()).map((members, idx) => {
+      const first = members[0];
+      const leader = members.find((m) => m.isLeader) || first;
+      return [
+        idx + 1,
+        first.eventName || '—',
+        first.subEventName || '—',
+        first.teamName || 'Solo Participant',
+        leader.name || '—',
+        leader.rollNumber || '—',
+        members.length,
+        first.regStatus || 'CONFIRMED',
+        first.paymentStatus || '—',
+        first.regCreatedAt ? formatDateTime12h(first.regCreatedAt) : '—',
+        first.regId,
+      ];
+    });
+    const filename = getRegistrationExportFilename({
+      scopePrefix: 'KITS-EOS_Team_Summary',
+      eventName: currentEvent?.name,
+      subEventName: currentSubEvent?.name,
+      attendanceFilter: attendanceFilter as any,
+    });
+    if (format === 'csv') {
+      exportToCSV({ filename: filename.replace(/\.xlsx$/i, '.csv'), headers: TEAM_REGISTRATION_SUMMARY_HEADERS, rows });
+    } else {
+      await exportToExcel({
+        filename,
+        title: `${currentSubEvent?.name?.toUpperCase()} — TEAM SUMMARY (EXPORT A)`,
+        subtitle: `Coordinator: ${coordinatorName} | Teams/Registrations: ${rows.length}`,
+        headers: TEAM_REGISTRATION_SUMMARY_HEADERS,
+        rows,
+      });
+    }
+  };
+
+  const handleExportSubEventCompleteMembersCsv = () => {
+    if (filteredParticipants.length === 0) {
+      setExportMessage({ type: 'error', text: 'No participants match current filters to export.' });
+      return;
+    }
+    const sorted = sortParticipantsCollegeAndAlphabetical(filteredParticipants);
+    const rows = sorted.map((p, idx) => [
+      idx + 1,
+      p.eventName || '—',
+      p.subEventName || '—',
+      p.teamName || 'Solo Participant',
+      p.teamName !== 'Solo Participant' ? (p.isLeader ? 'Yes (Team Leader)' : 'No (Member)') : 'Individual',
+      p.name || '—',
+      p.rollNumber || '—',
+      p.dept || '—',
+      p.year ? `Year ${p.year}` : '—',
+      p.section || '—',
+      p.email || '—',
+      p.phone || '—',
+      p.college || 'KITS Akshar Institute of Technology',
+      p.isAttended ? 'ATTENDED' : 'NOT ATTENDED',
+      p.regStatus || 'CONFIRMED',
+      p.paymentStatus || '—',
+      p.regId,
+    ]);
+    const filename = getRegistrationExportFilename({
+      scopePrefix: 'KITS-EOS_Complete_Participants',
+      eventName: currentEvent?.name,
+      subEventName: currentSubEvent?.name,
+      attendanceFilter: attendanceFilter as any,
+    }).replace(/\.xlsx$/i, '.csv');
+    exportToCSV({ filename, headers: COMPLETE_TEAM_MEMBER_HEADERS, rows });
   };
 
   const fetchRosterForSubEvent = async (subEventId: string) => {
@@ -856,8 +940,9 @@ export function CoordinatorPortal() {
             college: m.snapshot_college,
             dept: m.snapshot_department,
             year: m.snapshot_year,
-            email: m.email || '—',
-            phone: m.phone || '—',
+            section: m.snapshot_section || m.student_profiles?.section || '—',
+            email: m.snapshot_email || m.student_profiles?.email || m.email || '—',
+            phone: m.snapshot_phone || m.student_profiles?.phone || m.phone || '—',
             manualToken: m.manual_token || '—',
             isAttended: Boolean(m.is_attended),
             attendanceTime: m.attendance_record?.check_in_time || null,
@@ -1100,11 +1185,70 @@ export function CoordinatorPortal() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center text-gray-900 font-sans">
-        <div className="text-center space-y-3">
-          <RefreshCw className="h-8 w-8 animate-spin mx-auto text-kits-red" />
-          <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Loading Coordinator Portal...</p>
+      <div className="min-h-screen bg-gray-50 text-gray-900 font-sans pb-20 w-full overflow-x-clip" role="status" aria-busy="true">
+        {/* Sticky Header Skeleton */}
+        <div className="sticky top-2 sm:top-3 lg:top-4 z-30 px-2.5 sm:px-4 lg:px-8 shrink-0">
+          <div className="max-w-7xl mx-auto bg-white/80 backdrop-blur-md border border-gray-200/90 rounded-2xl sm:rounded-3xl p-3 sm:px-6 h-16 flex items-center justify-between shadow-xs motion-safe:animate-pulse">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 bg-gray-200 rounded-xl" />
+              <div className="space-y-1">
+                <div className="h-4 w-32 bg-gray-200 rounded" />
+                <div className="h-3 w-20 bg-gray-100 rounded" />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-24 bg-gray-200 rounded-xl" />
+              <div className="h-8 w-20 bg-gray-100 rounded-xl" />
+            </div>
+          </div>
         </div>
+
+        {/* Main Dashboard Skeleton Content */}
+        <main className="max-w-7xl mx-auto px-2.5 sm:px-4 lg:px-8 mt-5 space-y-6 motion-safe:animate-pulse">
+          {/* Assignment Banner Skeleton */}
+          <div className="bg-white rounded-3xl border border-gray-200/90 p-5 sm:p-6 shadow-2xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-28 bg-red-100 rounded" />
+                <div className="h-6 w-64 bg-gray-200 rounded-lg" />
+              </div>
+              <div className="h-9 w-36 bg-gray-100 rounded-xl" />
+            </div>
+          </div>
+
+          {/* 4 Stat Cards Skeleton */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs space-y-2">
+                <div className="flex justify-between items-center">
+                  <div className="h-3 w-16 bg-gray-100 rounded" />
+                  <div className="h-7 w-7 bg-gray-100 rounded-lg" />
+                </div>
+                <div className="h-7 w-16 bg-gray-200 rounded-lg" />
+              </div>
+            ))}
+          </div>
+
+          {/* Tabs Bar Skeleton */}
+          <div className="flex gap-2 border-b border-gray-200 pb-3">
+            <div className="h-10 w-32 bg-gray-200 rounded-xl" />
+            <div className="h-10 w-36 bg-gray-100 rounded-xl" />
+            <div className="h-10 w-32 bg-gray-100 rounded-xl" />
+          </div>
+
+          {/* Roster / Scanner Area Skeleton */}
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-5 space-y-4">
+            <div className="flex justify-between gap-3">
+              <div className="h-10 w-64 bg-gray-100 rounded-xl" />
+              <div className="h-10 w-28 bg-gray-100 rounded-xl" />
+            </div>
+            <div className="space-y-3 pt-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-14 bg-gray-50 rounded-xl" />
+              ))}
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
@@ -1188,9 +1332,7 @@ export function CoordinatorPortal() {
         {Boolean(validation?.assigned_assessment?.id || (validation?.assigned_assessments && validation.assigned_assessments.length > 0)) && (
           <div className="p-4 rounded-2xl bg-gradient-to-r from-red-50 via-white to-blue-50 border border-blue-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-xl bg-blue-100 text-[#003366]">
-                <Trophy className="w-5 h-5 text-[#003366]" />
-              </div>
+              <EvalixLogo size="md" variant="emblem" shape="rounded" bordered />
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-[#003366]">Dual Assignment Active</span>
                 <p className="text-xs font-bold text-gray-900">
@@ -1202,20 +1344,23 @@ export function CoordinatorPortal() {
                 </p>
               </div>
             </div>
-            <button
-              onClick={() => {
-                if (validation?.assigned_assessments && validation.assigned_assessments.length > 1) {
-                  navigate('/coordinator/select');
-                } else if (validation?.assigned_assessment?.id) {
-                  navigate(`/coordinator/assessment-host/${validation.assigned_assessment.id}`);
-                } else {
-                  navigate('/coordinator/assessment-host');
-                }
-              }}
-              className="inline-flex items-center px-4 py-2 rounded-xl bg-[#003366] hover:bg-[#002852] text-white text-xs font-bold transition shadow-sm cursor-pointer whitespace-nowrap"
-            >
-              Open Live Host Console →
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (validation?.assigned_assessments && validation.assigned_assessments.length > 1) {
+                    navigate('/coordinator/select');
+                  } else if (validation?.assigned_assessment?.id) {
+                    navigate(`/coordinator/assessment-host/${validation.assigned_assessment.id}`);
+                  } else {
+                    navigate('/coordinator/dashboard');
+                  }
+                }}
+                className="inline-flex items-center px-4 py-2 rounded-xl bg-[#003366] hover:bg-[#002852] text-white text-xs font-bold transition shadow-sm cursor-pointer whitespace-nowrap"
+              >
+                Open KITSA-EVALIX Console →
+              </button>
+            </div>
           </div>
         )}
 
@@ -1225,7 +1370,7 @@ export function CoordinatorPortal() {
             {/* Active Session Pill */}
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-white/90 border border-white/10 text-[10px] sm:text-[11px] font-black uppercase tracking-wider">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>KITS-EOS COORDINATOR CONSOLE • ACTIVE SESSION</span>
+              <span>KITS-EOS COORDINATOR CONSOLE • v5.8.0 • ACTIVE SESSION</span>
             </div>
 
             {/* Dynamic Welcome Greeting */}
@@ -1244,7 +1389,7 @@ export function CoordinatorPortal() {
           </div>
 
           {/* Existing Coordinator Action Buttons */}
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
             <button
               type="button"
               onClick={() => { setSelectedEventId(null); setSelectedSubEventId(null); }}
@@ -1642,7 +1787,7 @@ export function CoordinatorPortal() {
             </div>
 
             {/* Tab Navigation for Sub-Event Operations */}
-            <div className="flex items-center gap-2 border-b border-gray-200 pb-2 overflow-x-auto">
+            <div className="flex items-center gap-2 border-b border-gray-200 pb-2 overflow-x-auto no-scrollbar py-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('ATTENDANCE')}
@@ -1654,6 +1799,19 @@ export function CoordinatorPortal() {
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>Attendance & Check-in</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('PARTICIPANTS')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                  activeTab === 'PARTICIPANTS'
+                    ? 'bg-kits-red text-white shadow-2xs'
+                    : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                <span>All Participants & Teams</span>
               </button>
 
               <button
@@ -1887,18 +2045,39 @@ export function CoordinatorPortal() {
                         <RefreshCw className="h-3.5 w-3.5" />
                       </button>
 
-                      {/* Export Excel Button */}
-                      <DownloadButton
-                        onDownload={handleExportSubEventExcel}
-                        label="Export Excel"
-                        preparingLabel="Preparing..."
-                        downloadingLabel="Exporting..."
-                        completedLabel="Exported"
-                        variant="success"
-                        size="sm"
-                        className="ml-auto sm:ml-0"
-                        title="Download filtered participant list as Excel (.xlsx)"
-                      />
+                      {/* Export Actions (Summary & Complete Details in Excel / CSV) */}
+                      <div className="flex items-center gap-1.5 ml-auto sm:ml-0 flex-wrap">
+                        <DownloadButton
+                          onDownload={() => handleExportSubEventTeamSummary('excel')}
+                          label="Summary (.xlsx)"
+                          preparingLabel="Preparing..."
+                          downloadingLabel="Exporting..."
+                          completedLabel="Exported"
+                          variant="secondary"
+                          size="sm"
+                          title="Export A: Team Registration Summary (1 row per team/registration)"
+                        />
+                        <DownloadButton
+                          onDownload={handleExportSubEventExcel}
+                          label="Export Excel"
+                          preparingLabel="Preparing..."
+                          downloadingLabel="Exporting..."
+                          completedLabel="Exported"
+                          variant="success"
+                          size="sm"
+                          title="Export B: Complete participant roster as Excel (.xlsx)"
+                        />
+                        <DownloadButton
+                          onDownload={handleExportSubEventCompleteMembersCsv}
+                          label="CSV"
+                          preparingLabel="Preparing..."
+                          downloadingLabel="Exporting..."
+                          completedLabel="Exported"
+                          variant="primary"
+                          size="sm"
+                          title="Export B: Complete participant roster as CSV"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1955,9 +2134,14 @@ export function CoordinatorPortal() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-gray-400 font-normal">
-                                  {p.college} • {p.dept} (Yr {p.year})
+                                <div className="text-[10px] text-gray-500 font-normal">
+                                  {p.college} • {p.dept} (Yr {p.year}){p.section && p.section !== '—' ? ` • Sec ${p.section}` : ''}
                                 </div>
+                                {(p.email !== '—' || p.phone !== '—') && (
+                                  <div className="text-[10px] text-gray-400 font-mono">
+                                    {[p.email !== '—' ? p.email : null, p.phone !== '—' ? p.phone : null].filter(Boolean).join(' • ')}
+                                  </div>
+                                )}
                               </td>
                               <td className="px-5 py-3.5 font-mono text-gray-600 font-bold">{p.rollNumber}</td>
                               <td className="px-5 py-3.5">
@@ -2005,6 +2189,17 @@ export function CoordinatorPortal() {
                     </table>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* TAB 1B: COMPLETE PARTICIPANTS & TEAMS */}
+            {activeTab === 'PARTICIPANTS' && (
+              <div className="space-y-4">
+                <ParticipantsDirectoryView
+                  mode="COORDINATOR"
+                  coordinatorToken={getCoordinatorSessionToken()}
+                  subEventId={selectedSubEventId}
+                />
               </div>
             )}
 

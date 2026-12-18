@@ -47,7 +47,10 @@ export function EditSubEvent() {
   const [rules, setRules] = useState('');
 
   const [participationType, setParticipationType] = useState<'SOLO' | 'TEAM' | 'BOTH'>('SOLO');
+  const [minTeamSize, setMinTeamSize] = useState<number>(2);
   const [maxTeamSize, setMaxTeamSize] = useState<number>(4);
+  const [collegeRestrictionMode, setCollegeRestrictionMode] = useState<'OPEN' | 'HOME_ONLY' | 'CUSTOM'>('OPEN');
+  const [allowedCollegesText, setAllowedCollegesText] = useState<string>('');
 
   const [paymentType, setPaymentType] = useState<'FREE' | 'PAID'>('FREE');
   const [paymentMode, setPaymentMode] = useState<SubEventPaymentMode>('BOTH');
@@ -113,7 +116,10 @@ export function EditSubEvent() {
     if (p.bannerPath !== undefined) setBannerPath(p.bannerPath);
     if (p.rules !== undefined) setRules(p.rules);
     if (p.participationType !== undefined) setParticipationType(p.participationType);
+    if (p.minTeamSize !== undefined) setMinTeamSize(p.minTeamSize);
     if (p.maxTeamSize !== undefined) setMaxTeamSize(p.maxTeamSize);
+    if (p.collegeRestrictionMode !== undefined) setCollegeRestrictionMode(p.collegeRestrictionMode);
+    if (p.allowedCollegesText !== undefined) setAllowedCollegesText(p.allowedCollegesText);
     if (p.paymentType !== undefined && !hasRegistrations) {
       setPaymentType(p.paymentType);
     }
@@ -160,7 +166,10 @@ export function EditSubEvent() {
       bannerPath,
       rules,
       participationType,
+      minTeamSize,
       maxTeamSize,
+      collegeRestrictionMode,
+      allowedCollegesText,
       paymentType,
       paymentMode,
       feeAmountSolo,
@@ -185,8 +194,8 @@ export function EditSubEvent() {
       status,
     }, 1);
   }, [
-    name, description, bannerPath, rules, participationType, maxTeamSize,
-    paymentType, paymentMode, feeAmountSolo, feeAmountTeam, paymentInstructions,
+    name, description, bannerPath, rules, participationType, minTeamSize, maxTeamSize,
+    collegeRestrictionMode, allowedCollegesText, paymentType, paymentMode, feeAmountSolo, feeAmountTeam, paymentInstructions,
     requireDocument, documents, facultyCoordinator, studentCoordinator,
     startTime, endTime, venue, status, isLoading, subEventId, triggerAutosave
   ]);
@@ -215,6 +224,13 @@ export function EditSubEvent() {
         setRules(sub.rules || '');
         setParticipationType(sub.participation_type);
         setMaxTeamSize(sub.max_team_size || 4);
+        setMinTeamSize(
+          sub.participation_type === 'SOLO'
+            ? 1
+            : Math.min(sub.max_team_size || 4, Math.max(2, Number(sub.min_team_size || 2)))
+        );
+        setCollegeRestrictionMode((sub.college_restriction_mode as 'OPEN' | 'HOME_ONLY' | 'CUSTOM') || 'OPEN');
+        setAllowedCollegesText(Array.isArray(sub.allowed_colleges) ? sub.allowed_colleges.join(', ') : '');
         
         const isFree = sub.is_free ?? (sub.fee_amount_solo === 0 && sub.fee_amount_team === 0);
         setPaymentType(isFree ? 'FREE' : 'PAID');
@@ -324,9 +340,19 @@ export function EditSubEvent() {
       return;
     }
 
-    if (participationType !== 'SOLO' && (!maxTeamSize || maxTeamSize < 2)) {
-      setError('Maximum team size must be at least 2 for Team/Both participation.');
-      return;
+    if (participationType !== 'SOLO') {
+      if (!minTeamSize || minTeamSize < 2) {
+        setError('Minimum team size must be at least 2 for Team/Both participation.');
+        return;
+      }
+      if (!maxTeamSize || maxTeamSize < 2) {
+        setError('Maximum team size must be at least 2 for Team/Both participation.');
+        return;
+      }
+      if (minTeamSize > maxTeamSize) {
+        setError('Minimum team size cannot exceed Maximum team size.');
+        return;
+      }
     }
 
     if (paymentType !== originalPaymentType && hasRegistrations) {
@@ -359,7 +385,12 @@ export function EditSubEvent() {
         rules: rules.trim() || null,
         banner_path: bannerPath || null,
         participation_type: participationType,
+        min_team_size: participationType === 'SOLO' ? 1 : Number(minTeamSize),
         max_team_size: participationType === 'SOLO' ? 1 : Number(maxTeamSize),
+        college_restriction_mode: collegeRestrictionMode,
+        allowed_colleges: collegeRestrictionMode === 'CUSTOM'
+          ? allowedCollegesText.split(/\r?\n|,/).map(s => s.trim()).filter(Boolean)
+          : null,
         fee_amount_solo: isFree ? 0 : (participationType === 'TEAM' ? 0 : Number(feeAmountSolo) || 0),
         fee_amount_team: isFree ? 0 : (participationType === 'SOLO' ? 0 : Number(feeAmountTeam) || 0),
         is_free: isFree,
@@ -630,23 +661,78 @@ export function EditSubEvent() {
             </div>
 
             {participationType !== 'SOLO' && (
-              <div className="bg-blue-50/50 p-4 rounded-lg border border-blue-200/60 max-w-md transition-all">
-                <label htmlFor="max_team_size" className="block text-xs font-bold uppercase tracking-wider text-kits-blue mb-1">
-                  Maximum Team Size <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  name="max_team_size"
-                  id="max_team_size"
-                  min={2}
-                  max={20}
-                  required
-                  value={maxTeamSize}
-                  onChange={(e) => setMaxTeamSize(Math.max(2, parseInt(e.target.value) || 2))}
-                  className="block w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-kits-blue focus:ring-1 focus:ring-kits-blue transition"
-                />
+              <div className="bg-blue-50/50 p-4 rounded-lg border border-blue-200/60 max-w-lg transition-all space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="min_team_size" className="block text-xs font-bold uppercase tracking-wider text-kits-blue mb-1">
+                      Minimum Team Size <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      name="min_team_size"
+                      id="min_team_size"
+                      min={2}
+                      max={maxTeamSize}
+                      required
+                      value={minTeamSize}
+                      onChange={(e) => {
+                        const val = Math.max(2, parseInt(e.target.value) || 2);
+                        setMinTeamSize(val);
+                        if (val > maxTeamSize) setMaxTeamSize(val);
+                      }}
+                      className="block w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-kits-blue focus:ring-1 focus:ring-kits-blue transition"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="max_team_size" className="block text-xs font-bold uppercase tracking-wider text-kits-blue mb-1">
+                      Maximum Team Size <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      name="max_team_size"
+                      id="max_team_size"
+                      min={Math.max(2, minTeamSize)}
+                      max={20}
+                      required
+                      value={maxTeamSize}
+                      onChange={(e) => {
+                        const val = Math.max(2, parseInt(e.target.value) || 2);
+                        setMaxTeamSize(val);
+                        if (val < minTeamSize) setMinTeamSize(val);
+                      }}
+                      className="block w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-kits-blue focus:ring-1 focus:ring-kits-blue transition"
+                    />
+                  </div>
+                </div>
               </div>
             )}
+
+            <div className="bg-gray-50/70 p-4 rounded-lg border border-gray-200 max-w-lg space-y-2.5">
+              <label htmlFor="college_restriction_mode" className="block text-xs font-bold uppercase tracking-wider text-gray-700">
+                College Eligibility Policy
+              </label>
+              <select
+                id="college_restriction_mode"
+                value={collegeRestrictionMode}
+                onChange={(e) => setCollegeRestrictionMode(e.target.value as 'OPEN' | 'HOME_ONLY' | 'CUSTOM')}
+                className="block w-full rounded-lg border border-gray-300 px-3.5 py-2 text-xs font-semibold text-gray-900 bg-white focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+              >
+                <option value="OPEN">Open to All Colleges (Cross-College Teams Supported)</option>
+                <option value="HOME_ONLY">Restricted to KITS Akshar Institute of Technology Only</option>
+                <option value="CUSTOM">Allowed Colleges Whitelist</option>
+              </select>
+              {collegeRestrictionMode === 'CUSTOM' && (
+                <div>
+                  <textarea
+                    rows={2}
+                    value={allowedCollegesText}
+                    onChange={(e) => setAllowedCollegesText(e.target.value)}
+                    placeholder="Enter allowed college names separated by commas or new lines"
+                    className="block w-full rounded-lg border border-gray-300 px-3 py-2 text-xs bg-white focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Section 3: Registration & Payment */}

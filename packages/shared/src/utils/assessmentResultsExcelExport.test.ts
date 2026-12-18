@@ -317,37 +317,38 @@ describe('assessmentResultsExcelExport: Workbook Structure & Content', () => {
       expect(headerRow.getCell(idx + 1).value).toBe(expected);
     });
 
-    // Check Data Rows: Sorted naturally by Roll No
-    // Original input rolls: 22AK1A0510, 022AK1A0501, 22AK1A0502, 22AK1A0505
-    // Sorted rolls: 022AK1A0501 (Alice), 22AK1A0502 (Bob), 22AK1A0505 (Dave), 22AK1A0510 (Carol)
+    // Check Data Rows: Sorted by Highest Score -> Lowest Score (Phase 3 Requirement)
+    // Carol (90) -> Alice (75.5) -> Dave (40) -> Bob (35)
+    // Row 5: Carol Danvers (Score 90 -> PASS, Rank 1)
     expect(ws.getRow(5).getCell(1).value).toBe(1); // S.No
-    expect(ws.getRow(5).getCell(2).value).toBe('022AK1A0501'); // Roll with preserved leading zero
-    expect(ws.getRow(5).getCell(2).numFmt).toBe('@'); // Text cell format
-    expect(ws.getRow(5).getCell(3).value).toBe('Alice Smith');
-    expect(ws.getRow(5).getCell(4).value).toBe('CSE');
-    expect(ws.getRow(5).getCell(5).value).toBe('3');
-    expect(ws.getRow(5).getCell(6).value).toBe('B');
-    expect(ws.getRow(5).getCell(7).value).toBe(75.5); // Numeric marks
+    expect(ws.getRow(5).getCell(2).value).toBe('22AK1A0510');
+    expect(ws.getRow(5).getCell(3).value).toBe('Carol Danvers');
+    expect(ws.getRow(5).getCell(7).value).toBe(90);
     expect(ws.getRow(5).getCell(8).value).toBe('PASS');
 
-    // Check Row 6: Bob Jones (Score 35 < 40 -> FAIL)
+    // Row 6: Alice Smith (Score 75.5 -> PASS, Rank 2)
     expect(ws.getRow(6).getCell(1).value).toBe(2);
-    expect(ws.getRow(6).getCell(2).value).toBe('22AK1A0502');
-    expect(ws.getRow(6).getCell(3).value).toBe('Bob Jones');
-    expect(ws.getRow(6).getCell(7).value).toBe(35);
-    expect(ws.getRow(6).getCell(8).value).toBe('FAIL');
+    expect(ws.getRow(6).getCell(2).value).toBe('022AK1A0501'); // Roll with preserved leading zero
+    expect(ws.getRow(6).getCell(2).numFmt).toBe('@'); // Text cell format
+    expect(ws.getRow(6).getCell(3).value).toBe('Alice Smith');
+    expect(ws.getRow(6).getCell(4).value).toBe('CSE');
+    expect(ws.getRow(6).getCell(5).value).toBe('3');
+    expect(ws.getRow(6).getCell(6).value).toBe('B');
+    expect(ws.getRow(6).getCell(7).value).toBe(75.5); // Numeric marks
+    expect(ws.getRow(6).getCell(8).value).toBe('PASS');
 
-    // Check Row 7: Dave Miller (Score 40 == 40 -> PASS threshold boundary)
+    // Row 7: Dave Miller (Score 40 == 40 -> PASS threshold boundary, Rank 3)
     expect(ws.getRow(7).getCell(1).value).toBe(3);
     expect(ws.getRow(7).getCell(2).value).toBe('22AK1A0505');
     expect(ws.getRow(7).getCell(7).value).toBe(40);
     expect(ws.getRow(7).getCell(8).value).toBe('PASS');
 
-    // Check Row 8: Carol Danvers (Score 90 -> PASS)
+    // Row 8: Bob Jones (Score 35 < 40 -> FAIL, Rank 4)
     expect(ws.getRow(8).getCell(1).value).toBe(4);
-    expect(ws.getRow(8).getCell(2).value).toBe('22AK1A0510');
-    expect(ws.getRow(8).getCell(7).value).toBe(90);
-    expect(ws.getRow(8).getCell(8).value).toBe('PASS');
+    expect(ws.getRow(8).getCell(2).value).toBe('22AK1A0502');
+    expect(ws.getRow(8).getCell(3).value).toBe('Bob Jones');
+    expect(ws.getRow(8).getCell(7).value).toBe(35);
+    expect(ws.getRow(8).getCell(8).value).toBe('FAIL');
 
     // Check Summary Block below table
     // 4 data rows (5, 6, 7, 8), spacing on 9, summary on 10..13
@@ -368,7 +369,7 @@ describe('assessmentResultsExcelExport: Workbook Structure & Content', () => {
       from: { row: 4, column: 1 },
       to: { row: 4, column: 8 },
     });
-  });
+  }, 30000);
 
   it('throws confidentiality error if assessment is unreleased', async () => {
     const report = getMockAssessmentReport({

@@ -33,6 +33,9 @@ interface ParticipantRow {
   college: string;
   dept: string;
   year: number | string;
+  section?: string | null;
+  email?: string | null;
+  phone?: string | null;
   manualToken: string;
   qrIdentity?: string;
   isAttended: boolean;
@@ -190,6 +193,9 @@ export function AttendanceList() {
                 snapshot_college,
                 snapshot_department,
                 snapshot_year,
+                snapshot_section,
+                snapshot_email,
+                snapshot_phone,
                 is_leader,
                 qr_identity,
                 manual_token
@@ -322,6 +328,9 @@ export function AttendanceList() {
           college: m.snapshot_college,
           dept: m.snapshot_department,
           year: m.snapshot_year,
+          section: m.snapshot_section,
+          email: m.snapshot_email,
+          phone: m.snapshot_phone,
           manualToken: m.manual_token,
           qrIdentity: m.qr_identity,
           isAttended,
@@ -589,9 +598,14 @@ export function AttendanceList() {
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-gray-400 font-normal">
-                          {p.college} • {p.dept} (Yr {p.year})
+                        <div className="text-[10px] text-gray-500 font-normal">
+                          {p.college} • {p.dept} (Yr {p.year}){p.section ? ` • Sec ${p.section}` : ''}
                         </div>
+                        {(p.email || p.phone) && (
+                          <div className="text-[10px] text-gray-400 font-mono">
+                            {[p.email, p.phone].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-gray-600 font-bold">{p.rollNumber}</td>
                       <td className="px-5 py-3.5">

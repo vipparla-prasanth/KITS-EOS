@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
+import { formatDateOnly } from '@kits-eos/shared/src/utils/date';
 import { 
   Calendar, 
   ArrowRight, 
@@ -15,14 +16,16 @@ import {
   FileText,
   Clock,
   Compass,
-  KeyRound
+  KeyRound,
+  Images
 } from 'lucide-react';
 import { RevealOnScroll } from '../components/motion/RevealOnScroll';
 import { EventBannerImage } from '../components/ui/EventBannerImage';
-import { 
-  resolveEffectiveEventStatus, 
-  getLifecycleBadgeTheme 
+import {
+  resolveEffectiveEventStatus,
+  getLifecycleBadgeTheme
 } from '@kits-eos/shared/src/utils/eventLifecycle';
+import { prefetchEventsList, prefetchLogin } from '../utils/routePrefetch';
 import type { EventLifecycleStatus } from '@kits-eos/shared/src/types/models';
 
 interface EventSummary {
@@ -81,6 +84,7 @@ export function Home() {
   const initialCached = useRef(getCachedEvents()).current;
   const [events, setEvents] = useState<EventSummary[]>(() => initialCached || []);
   const [loading, setLoading] = useState(() => !initialCached || initialCached.length === 0);
+  const [eventsError, setEventsError] = useState<string | null>(null);
   const [now, setNow] = useState<number>(Date.now());
 
   // Periodic lightweight re-evaluation of automatic lifecycle (every 30s)
@@ -89,31 +93,36 @@ export function Home() {
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchActiveEvents() {
-      try {
-        const { data, error } = await supabase
-          .from('events')
-          .select('id, name, description, banner_path, start_date, end_date, registration_start_date, registration_end_date, status, status_mode, manual_status')
-          .eq('status', 'ACTIVE')
-          .order('start_date', { ascending: true })
-          .limit(4);
+  const fetchActiveEvents = async (isMountedCheck?: () => boolean) => {
+    try {
+      setEventsError(null);
+      const { data, error } = await supabase
+        .from('events')
+        .select('id, name, description, banner_path, start_date, end_date, registration_start_date, registration_end_date, status, status_mode, manual_status')
+        .eq('status', 'ACTIVE')
+        .order('start_date', { ascending: true })
+        .limit(4);
 
-        if (!error && data && isMounted) {
-          setEvents(data as EventSummary[]);
-          setCachedEvents(data as EventSummary[]);
-        }
-      } catch (err) {
-        console.error('Error loading events for homepage:', err);
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+      if (error) throw error;
+      if (data && (!isMountedCheck || isMountedCheck())) {
+        setEvents(data as EventSummary[]);
+        setCachedEvents(data as EventSummary[]);
+      }
+    } catch (err: any) {
+      console.error('Error loading events for homepage:', err);
+      if (!isMountedCheck || isMountedCheck()) {
+        setEventsError(err?.message || 'Unable to load active events right now.');
+      }
+    } finally {
+      if (!isMountedCheck || isMountedCheck()) {
+        setLoading(false);
       }
     }
+  };
 
-    fetchActiveEvents();
+  useEffect(() => {
+    let isMounted = true;
+    fetchActiveEvents(() => isMounted);
     return () => {
       isMounted = false;
     };
@@ -162,6 +171,8 @@ export function Home() {
           <div className="flex flex-wrap items-center gap-3.5 pt-2">
             <Link
               to="/events"
+              onMouseEnter={prefetchEventsList}
+              onFocus={prefetchEventsList}
               className="btn-liquid btn-primary-red px-6 py-3.5 text-xs font-black uppercase tracking-wider shadow-2xs group"
             >
               <span className="btn-content">
@@ -173,6 +184,8 @@ export function Home() {
 
             <Link
               to="/login"
+              onMouseEnter={prefetchLogin}
+              onFocus={prefetchLogin}
               className="btn-liquid btn-primary-blue px-6 py-3.5 text-xs font-black uppercase tracking-wider shadow-2xs"
             >
               <span className="btn-content">
@@ -182,12 +195,12 @@ export function Home() {
             </Link>
 
             <Link
-              to="/verify-certificate"
+              to="/gallery"
               className="btn-secondary px-5 py-3.5 text-xs font-extrabold uppercase tracking-wider"
             >
               <span className="inline-flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-kits-blue" />
-                <span>Verify Certificate</span>
+                <Images className="h-4 w-4 text-kits-red" />
+                <span>View Gallery</span>
               </span>
             </Link>
           </div>
@@ -310,6 +323,24 @@ export function Home() {
                 </div>
               ))}
             </div>
+          ) : eventsError && events.length === 0 ? (
+            <div className="p-8 text-center bg-white rounded-2xl border border-red-200 space-y-3">
+              <Calendar className="h-8 w-8 text-kits-red mx-auto" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-gray-900">Unable to load flagship events</h3>
+                <p className="text-xs text-gray-500">{eventsError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  fetchActiveEvents();
+                }}
+                className="px-4 py-2 rounded-xl bg-kits-red text-white text-xs font-bold hover:bg-red-700 transition cursor-pointer"
+              >
+                Retry Loading
+              </button>
+            </div>
           ) : events.length === 0 ? (
             <div className="p-8 text-center bg-white rounded-2xl border border-gray-200">
               <Calendar className="h-8 w-8 text-gray-300 mx-auto mb-2" />
@@ -361,9 +392,11 @@ export function Home() {
                           <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-kits-blue border border-blue-100">
                             Flagship Event
                           </span>
-                          <span className="text-[10px] text-gray-400 flex items-center gap-1 font-semibold">
+                          <span className="text-[10px] text-gray-400 flex items-center gap-1 font-semibold font-mono">
                             <Clock className="h-3 w-3" />
-                            {new Date(ev.start_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                            {ev.end_date && formatDateOnly(ev.end_date) !== formatDateOnly(ev.start_date)
+                              ? `${formatDateOnly(ev.start_date)} – ${formatDateOnly(ev.end_date)}`
+                              : formatDateOnly(ev.start_date)}
                           </span>
                         </div>
 

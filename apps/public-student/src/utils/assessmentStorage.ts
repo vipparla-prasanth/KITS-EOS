@@ -15,13 +15,25 @@
  * ============================================================================
  */
 
+export type AnswerSyncState =
+  | 'LOCAL_ONLY'
+  | 'SYNC_PENDING'
+  | 'SYNCING'
+  | 'SERVER_CONFIRMED'
+  | 'SYNC_FAILED'
+  | 'LOCAL_PENDING'
+  | 'SYNCED'
+  | 'SYNC_ERROR';
+
 export interface LocalAnswerRecord {
   attemptId: string;
   questionId: string;
   selectedOptionId?: string | null;
+  selectedOptionIds?: string[] | null;
   selectedBoolean?: boolean | null;
+  textAnswer?: string | null;
   revision: number;
-  status: 'LOCAL_PENDING' | 'SYNCED' | 'SYNC_ERROR';
+  status: AnswerSyncState;
   updatedAt: number;
   syncedAt?: number;
   lastError?: string;
@@ -253,11 +265,25 @@ export async function getNextRevision(
 }
 
 /**
+ * Predicate to test if an answer record has been acknowledged by the server.
+ */
+export function isAnswerConfirmed(status: AnswerSyncState): boolean {
+  return status === 'SERVER_CONFIRMED' || status === 'SYNCED';
+}
+
+/**
+ * Predicate to test if an answer record is still unconfirmed or in-flight.
+ */
+export function isAnswerPending(status: AnswerSyncState): boolean {
+  return !isAnswerConfirmed(status);
+}
+
+/**
  * Retrieves only pending or failed answers that require synchronization to the server.
  */
 export async function getPendingAnswers(attemptId: string): Promise<LocalAnswerRecord[]> {
   const all = await getLocalAnswers(attemptId);
-  return all.filter((a) => a.status === 'LOCAL_PENDING' || a.status === 'SYNC_ERROR');
+  return all.filter((a) => isAnswerPending(a.status));
 }
 
 /**

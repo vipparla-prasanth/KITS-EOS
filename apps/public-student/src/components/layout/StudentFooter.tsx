@@ -1,9 +1,11 @@
-import React, { useState, lazy, Suspense } from 'react';
+import React, { useState, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Mail, Phone, MapPin, Globe, FileSpreadsheet } from 'lucide-react';
 import { openCookiePreferencesModal } from '@kits-eos/shared/src/utils/cookieConsent';
+import { safeLazy } from '../../utils/safeLazy';
+import { ErrorBoundary } from '../ErrorBoundary';
 
-const CampusLocationModal = lazy(() => import('../ui/CampusLocationModal').then(m => ({ default: m.CampusLocationModal })));
+const CampusLocationModal = safeLazy(() => import('../ui/CampusLocationModal'), 'CampusLocationModal', { silentFallback: true });
 
 interface SocialLinkItem {
   name: string;
@@ -223,6 +225,11 @@ export function StudentFooter() {
                 </Link>
               </li>
               <li>
+                <Link to="/gallery" className="hover:text-kits-red transition">
+                  Photo Gallery
+                </Link>
+              </li>
+              <li>
                 <Link to="/vision" className="hover:text-kits-blue transition">
                   Our Visionaries
                 </Link>
@@ -292,8 +299,8 @@ export function StudentFooter() {
                 </Link>
               </li>
               <li>
-                <Link to="/tech-support#team-keos" className="hover:text-kits-red font-bold text-gray-800 transition">
-                  Team KEOS
+                <Link to="/tech-support#meet-the-team" className="hover:text-kits-red font-bold text-gray-800 transition">
+                  Meet the Team
                 </Link>
               </li>
               <li>
@@ -329,20 +336,23 @@ export function StudentFooter() {
           <div>
             &copy; {new Date().getFullYear()} <strong className="text-gray-900">KITS Akshar Institute of Technology</strong>. All rights reserved.
           </div>
-          <div className="text-[11px] text-gray-400 font-medium">
-            Student Event Operations & Registration Ecosystem
+          <div className="text-[11px] text-gray-400 font-medium flex items-center gap-2">
+            <span>Student Event Operations & Registration Ecosystem</span>
+            <span className="font-mono text-[10px] text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">v5.8.0</span>
           </div>
         </div>
       </div>
 
       {/* Campus Location Map Modal */}
       {isMapModalOpen && (
-        <Suspense fallback={null}>
-          <CampusLocationModal
-            isOpen={isMapModalOpen}
-            onClose={() => setIsMapModalOpen(false)}
-          />
-        </Suspense>
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <CampusLocationModal
+              isOpen={isMapModalOpen}
+              onClose={() => setIsMapModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </footer>
   );

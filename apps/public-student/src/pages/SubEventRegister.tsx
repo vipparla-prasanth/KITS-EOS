@@ -2,12 +2,17 @@ import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
+import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import type { SubEvent, Event, Category, RequiredDocumentConfig } from '@kits-eos/shared/src/types/models';
 import { 
   CollegeSelect, 
   uploadRegistrationDocument, 
   MAX_DOCUMENT_SIZE, 
-  DEPARTMENTS, 
+  DEPARTMENTS,
+  VALID_SECTION_LETTERS,
+  OTHER_SECTION_OPTION,
+  validateTeamSubmission,
+  getEffectiveTeamSizeBounds,
   isSubEventRegistrationAvailable,
   useFormDraft,
   DraftSaveIndicator,
@@ -178,7 +183,89 @@ interface TeamMemberInput {
   roll_number: string;
   department: string;
   year_of_study: number;
+  section: string;
+  email: string;
+  phone: string;
   college: string;
+}
+
+const createEmptyTeamMember = (): TeamMemberInput => ({
+  id: crypto.randomUUID(),
+  name: '',
+  roll_number: '',
+  department: '',
+  year_of_study: 3,
+  section: '',
+  email: '',
+  phone: '',
+  college: '',
+});
+
+function SectionSelectorInput({
+  value,
+  onChange,
+  required = true,
+  compact = false,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  required?: boolean;
+  compact?: boolean;
+}) {
+  const isKnownStandard = (VALID_SECTION_LETTERS as readonly string[]).includes(value);
+  const [customMode, setCustomMode] = useState<boolean>(() => Boolean(value && !isKnownStandard));
+
+  useEffect(() => {
+    if (value && !(VALID_SECTION_LETTERS as readonly string[]).includes(value)) {
+      setCustomMode(true);
+    } else if (isKnownStandard) {
+      setCustomMode(false);
+    }
+  }, [value, isKnownStandard]);
+
+  const selectValue = customMode ? OTHER_SECTION_OPTION : (value || '');
+  const selectClass = compact
+    ? 'w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:border-kits-blue focus:ring-1 focus:ring-kits-blue cursor-pointer'
+    : 'w-full px-3.5 py-2.5 text-xs bg-white border border-gray-300 rounded-xl focus:border-kits-blue focus:ring-1 focus:ring-kits-blue cursor-pointer';
+
+  return (
+    <div className="space-y-1.5">
+      <select
+        required={required && !customMode}
+        value={selectValue}
+        onChange={(e) => {
+          const next = e.target.value;
+          if (next === OTHER_SECTION_OPTION) {
+            setCustomMode(true);
+            if (isKnownStandard) onChange('');
+          } else {
+            setCustomMode(false);
+            onChange(next);
+          }
+        }}
+        className={selectClass}
+      >
+        <option value="" disabled>Select Section</option>
+        {VALID_SECTION_LETTERS.map((sec) => (
+          <option key={sec} value={sec}>
+            Section {sec}
+          </option>
+        ))}
+        <option value={OTHER_SECTION_OPTION}>Other / Custom Section</option>
+      </select>
+      {customMode && (
+        <input
+          type="text"
+          required={required}
+          value={value}
+          onChange={(e) => onChange(e.target.value.toUpperCase())}
+          placeholder="Specify section (e.g. G, CSE-1, NONE)"
+          maxLength={50}
+          className="w-full px-3 py-2 text-xs uppercase bg-white border border-gray-300 rounded-lg focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+        />
+      )}
+    </div>
+  );
 }
 
 interface UploadedDocMeta {
@@ -217,6 +304,9 @@ export function SubEventRegister() {
   const [leaderRoll, setLeaderRoll] = useState('');
   const [leaderDept, setLeaderDept] = useState('');
   const [leaderYear, setLeaderYear] = useState(3);
+  const [leaderSection, setLeaderSection] = useState('');
+  const [leaderEmail, setLeaderEmail] = useState('');
+  const [leaderPhone, setLeaderPhone] = useState('');
   const [leaderCollege, setLeaderCollege] = useState('KITS Akshar Institute of Technology');
 
   // Additional team members
@@ -294,6 +384,9 @@ export function SubEventRegister() {
     if (p.leaderRoll !== undefined) setLeaderRoll(p.leaderRoll);
     if (p.leaderDept !== undefined) setLeaderDept(p.leaderDept);
     if (p.leaderYear !== undefined) setLeaderYear(p.leaderYear);
+    if (p.leaderSection !== undefined) setLeaderSection(p.leaderSection);
+    if (p.leaderEmail !== undefined) setLeaderEmail(p.leaderEmail);
+    if (p.leaderPhone !== undefined) setLeaderPhone(p.leaderPhone);
     if (p.leaderCollege !== undefined) setLeaderCollege(p.leaderCollege);
     if (Array.isArray(p.teamMembers)) {
       setTeamMembers(p.teamMembers.map((m: any) => ({
@@ -302,6 +395,9 @@ export function SubEventRegister() {
         roll_number: m.roll_number || '',
         department: m.department || '',
         year_of_study: m.year_of_study || 3,
+        section: m.section || '',
+        email: m.email || '',
+        phone: m.phone || '',
         college: m.college || '',
       })));
     }
@@ -403,19 +499,15 @@ export function SubEventRegister() {
         }
         setCoordinators(validCoords);
 
-        // Determine initial mode
+        // Determine initial mode with dynamic min/max team bounds
         if (sub.participation_type === 'TEAM') {
+          const { minTeamSize } = getEffectiveTeamSizeBounds(sub);
+          const initialTeammateCount = Math.max(1, minTeamSize - 1);
           setMode('TEAM');
-          setTeamMembers([{
-            id: crypto.randomUUID(),
-            name: '',
-            roll_number: '',
-            department: '',
-            year_of_study: 3,
-            college: '',
-          }]);
+          setTeamMembers(Array.from({ length: initialTeammateCount }, () => createEmptyTeamMember()));
         } else {
           setMode('SOLO');
+          setTeamMembers([]);
         }
 
         // Initialize payment method based on sub-event payment_mode
@@ -467,9 +559,12 @@ export function SubEventRegister() {
                 if (leaderMember.snapshot_roll_number) setLeaderRoll(leaderMember.snapshot_roll_number);
                 if (leaderMember.snapshot_department) setLeaderDept(leaderMember.snapshot_department);
                 if (leaderMember.snapshot_year) setLeaderYear(leaderMember.snapshot_year);
+                if (leaderMember.snapshot_section) setLeaderSection(leaderMember.snapshot_section);
+                if (leaderMember.snapshot_email) setLeaderEmail(leaderMember.snapshot_email);
+                if (leaderMember.snapshot_phone) setLeaderPhone(leaderMember.snapshot_phone);
                 if (leaderMember.snapshot_college) setLeaderCollege(leaderMember.snapshot_college);
               }
-              if (t?.team_name) {
+              if (t?.team_name && t.team_name !== 'Solo Participant') {
                 setMode('TEAM');
                 setTeamName(t.team_name);
               }
@@ -482,6 +577,9 @@ export function SubEventRegister() {
                   roll_number: m.snapshot_roll_number || m.roll_number || '',
                   department: m.snapshot_department || m.department || '',
                   year_of_study: m.snapshot_year || m.year_of_study || 3,
+                  section: m.snapshot_section || m.section || '',
+                  email: m.snapshot_email || m.email || '',
+                  phone: m.snapshot_phone || m.phone || '',
                   college: m.snapshot_college || m.college || '',
                 })));
               }
@@ -540,10 +638,18 @@ export function SubEventRegister() {
       if (profile.roll_number) setLeaderRoll(profile.roll_number);
       if (profile.department) setLeaderDept(profile.department);
       if (profile.year_of_study) setLeaderYear(profile.year_of_study);
+      const profileSection = profile.section === 'OTHER'
+        ? (profile.other_section || '').trim()
+        : (profile.section || '').trim();
+      if (profileSection) setLeaderSection(profileSection);
+      if (user?.email) setLeaderEmail(user.email);
+      if (profile.phone) setLeaderPhone(profile.phone);
       if (profile.college) setLeaderCollege(profile.college);
       hasInitialPreFilledRef.current = true;
+    } else if (user?.email && !leaderEmail && !isDraftResumedRef.current) {
+      setLeaderEmail(user.email);
     }
-  }, [profile]);
+  }, [profile, user?.email, leaderEmail]);
 
   // Autosave listener across form fields
   useEffect(() => {
@@ -562,6 +668,9 @@ export function SubEventRegister() {
       leaderRoll,
       leaderDept,
       leaderYear,
+      leaderSection,
+      leaderEmail,
+      leaderPhone,
       leaderCollege,
       teamMembers,
       uploadedDocs,
@@ -576,9 +685,9 @@ export function SubEventRegister() {
     triggerAutosave(payload, step === 'DETAILS' ? 1 : step === 'REVIEW' ? 2 : 3);
   }, [
     mode, teamName, leaderName, leaderRoll, leaderDept, leaderYear,
-    leaderCollege, teamMembers, uploadedDocs, deferredDocs,
-    paymentMethod, demoPaymentRef, agreeTerms, agreeAccuracy, step,
-    isLoading, isAlreadyRegistered, triggerAutosave
+    leaderSection, leaderEmail, leaderPhone, leaderCollege, teamMembers,
+    uploadedDocs, deferredDocs, paymentMethod, demoPaymentRef, agreeTerms,
+    agreeAccuracy, step, isLoading, isAlreadyRegistered, triggerAutosave
   ]);
 
   // Guard: Offline payment modes never access the PAYMENT selection screen
@@ -592,7 +701,7 @@ export function SubEventRegister() {
     ? (subEvent!.required_documents as RequiredDocumentConfig[]) 
     : [];
 
-  const maxAllowedTeamSize = subEvent?.max_team_size || 4;
+  const { minTeamSize: minAllowedTeamSize, maxTeamSize: maxAllowedTeamSize } = getEffectiveTeamSizeBounds(subEvent);
   const currentTotalTeamSize = 1 + teamMembers.length;
   const isFreeEvent = Boolean(subEvent?.is_free) || Boolean(subEvent && (subEvent.fee_amount_solo || 0) === 0 && (subEvent.fee_amount_team || 0) === 0);
   const feeToPay = isFreeEvent ? 0 : (mode === 'TEAM' ? (subEvent?.fee_amount_team || 0) : (subEvent?.fee_amount_solo || 0));
@@ -604,20 +713,12 @@ export function SubEventRegister() {
 
   const handleAddMember = () => {
     if (currentTotalTeamSize >= maxAllowedTeamSize) return;
-    setTeamMembers(prev => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        name: '',
-        roll_number: '',
-        department: '',
-        year_of_study: 3,
-        college: '',
-      }
-    ]);
+    setTeamMembers(prev => [...prev, createEmptyTeamMember()]);
   };
 
   const handleRemoveMember = (idx: number) => {
+    const minAdditionalMembers = Math.max(1, minAllowedTeamSize - 1);
+    if (teamMembers.length <= minAdditionalMembers) return;
     setTeamMembers(prev => prev.filter((_, i) => i !== idx));
   };
 
@@ -691,47 +792,42 @@ export function SubEventRegister() {
       return;
     }
 
-    if (!leaderName.trim() || !leaderRoll.trim() || !leaderDept.trim()) {
-      setSubmitError('Please complete all participant profile details.');
+    const participantsToValidate = [
+      {
+        name: leaderName,
+        roll_number: leaderRoll,
+        department: leaderDept,
+        year_of_study: leaderYear,
+        section: leaderSection,
+        email: leaderEmail,
+        phone: leaderPhone,
+        college: leaderCollege,
+        is_leader: true,
+      },
+      ...(mode === 'TEAM'
+        ? teamMembers.map((m) => ({
+            name: m.name,
+            roll_number: m.roll_number,
+            department: m.department,
+            year_of_study: m.year_of_study,
+            section: m.section,
+            email: m.email,
+            phone: m.phone,
+            college: m.college,
+            is_leader: false,
+          }))
+        : []),
+    ];
+
+    const validation = validateTeamSubmission({
+      mode,
+      teamName,
+      subEvent,
+      members: participantsToValidate,
+    });
+    if (!validation.valid) {
+      setSubmitError(validation.error || 'Please review all required participant fields.');
       return;
-    }
-
-    if (mode === 'TEAM') {
-      if (!teamName.trim()) {
-        setSubmitError('Please provide a Team Name for team registration.');
-        return;
-      }
-      if (teamMembers.length === 0) {
-        setSubmitError('Team registration requires at least 2 members (Leader + 1 Member).');
-        return;
-      }
-      const leaderRollClean = leaderRoll.trim().toUpperCase();
-      const seenRolls = new Set<string>([leaderRollClean]);
-
-      for (let i = 0; i < teamMembers.length; i++) {
-        const memberName = teamMembers[i].name.trim();
-        const memberRoll = teamMembers[i].roll_number.trim().toUpperCase();
-        const memberDept = teamMembers[i].department.trim();
-        const memberCollege = teamMembers[i].college.trim();
-        const memberYear = teamMembers[i].year_of_study;
-
-        if (!memberName || !memberRoll || !memberDept || !memberCollege || !memberYear) {
-          setSubmitError(`Please complete all details (Full Name, Roll Number, Department, Year, College) for Team Member #${i + 2}.`);
-          return;
-        }
-
-        if (memberRoll === leaderRollClean) {
-          setSubmitError(`Team Member #${i + 2} cannot have the same roll number (${memberRoll}) as the team leader. Each participant must be distinct.`);
-          return;
-        }
-
-        if (seenRolls.has(memberRoll)) {
-          setSubmitError(`Duplicate roll number detected: ${memberRoll} is assigned to multiple team members. Each participant must be distinct.`);
-          return;
-        }
-
-        seenRolls.add(memberRoll);
-      }
     }
 
     // Document upload is optional for completing registration (Problem 4).
@@ -757,6 +853,9 @@ export function SubEventRegister() {
       leaderRoll,
       leaderDept,
       leaderYear,
+      leaderSection,
+      leaderEmail,
+      leaderPhone,
       leaderCollege,
       teamMembers,
       uploadedDocs,
@@ -801,6 +900,9 @@ export function SubEventRegister() {
         leaderRoll,
         leaderDept,
         leaderYear,
+        leaderSection,
+        leaderEmail,
+        leaderPhone,
         leaderCollege,
         teamMembers,
         uploadedDocs,
@@ -899,6 +1001,9 @@ export function SubEventRegister() {
           snapshot_roll_number: leaderRoll.trim().toUpperCase(),
           snapshot_department: leaderDept.trim(),
           snapshot_year: Number(leaderYear),
+          snapshot_section: leaderSection.trim(),
+          snapshot_email: leaderEmail.trim().toLowerCase(),
+          snapshot_phone: leaderPhone.trim(),
           snapshot_college: leaderCollege.trim(),
           is_leader: true,
         },
@@ -908,6 +1013,9 @@ export function SubEventRegister() {
               snapshot_roll_number: m.roll_number.trim().toUpperCase(),
               snapshot_department: m.department.trim(),
               snapshot_year: Number(m.year_of_study),
+              snapshot_section: m.section.trim(),
+              snapshot_email: m.email.trim().toLowerCase(),
+              snapshot_phone: m.phone.trim(),
               snapshot_college: m.college.trim(),
               is_leader: false,
             }))
@@ -974,22 +1082,22 @@ export function SubEventRegister() {
         return;
       }
 
-      // 2. Deterministic Server-side Business Errors (Never retry blindly!)
-      if (rpcData && rpcData.success === false) {
-        const errCode = rpcData.code || '';
-        const errMsg = rpcData.message || 'Registration failed';
+      // Shared deterministic handler for server-side business rule rejections (initial or retry)
+      const handleDeterministicRejection = async (respData: any): Promise<boolean> => {
+        if (!respData || respData.success !== false) return false;
 
-        // Capacity reached: strictly refuse retry, do NOT cascade requests
+        const errCode = respData.code || '';
+        const errMsg = respData.message || 'Registration failed';
+
         if (errCode === 'CAPACITY_REACHED') {
           registrationPaymentRef.current = null;
           setSubmitError(
             'This sub-event has reached its maximum registration capacity. No additional slots are available.'
           );
           setStep('REVIEW');
-          return;
+          return true;
         }
 
-        // Already registered / duplicate participant
         if (errCode === 'ALREADY_REGISTERED' || errCode === 'MEMBER_ALREADY_REGISTERED') {
           if (user?.id && subEvent?.id) {
             const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
@@ -1005,21 +1113,34 @@ export function SubEventRegister() {
               setStep('CONFIRMED');
               await discardDraftRef.current?.();
               window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
+              return true;
             }
           }
+
           registrationPaymentRef.current = null;
+          if (errCode === 'MEMBER_ALREADY_REGISTERED') {
+            // A teammate (or non-leader roll number) is already registered in this sub-event;
+            // keep the form editable so the leader can update the participant roster.
+            setSubmitError(errMsg);
+            setStep('DETAILS');
+            return true;
+          }
+
           setIsAlreadyRegistered(true);
-          setConflictMessage(errMsg || 'You or one of your team members are already registered for this event.');
+          setConflictMessage(errMsg || 'You are already registered for this event.');
           setSubmitError(null);
           setStep('REVIEW');
-          return;
+          return true;
         }
 
-        // Other permanent validation / authorization errors
         registrationPaymentRef.current = null;
         setSubmitError(errMsg);
         setStep('REVIEW');
+        return true;
+      };
+
+      // 2. Deterministic Server-side Business Errors (Never retry blindly!)
+      if (await handleDeterministicRejection(rpcData)) {
         return;
       }
 
@@ -1088,38 +1209,8 @@ export function SubEventRegister() {
           return;
         }
 
-        if (retryRes.data && retryRes.data.success === false) {
-          if (retryRes.data.code === 'CAPACITY_REACHED') {
-            registrationPaymentRef.current = null;
-            setSubmitError('This sub-event has reached its maximum registration capacity.');
-            setStep('REVIEW');
-            return;
-          }
-          if (retryRes.data.code === 'ALREADY_REGISTERED' || retryRes.data.code === 'MEMBER_ALREADY_REGISTERED') {
-            if (user?.id && subEvent?.id) {
-              const committedReg = await verifyAuthoritativeRegistration(subEvent.id, user.id);
-              if (committedReg) {
-                registrationPaymentRef.current = null;
-                const t = Array.isArray(committedReg.teams) ? committedReg.teams[0] : committedReg.teams;
-                const normalized = normalizeRegistrationResponse(committedReg, {
-                  mode,
-                  teamName: t?.team_name || teamName,
-                  isFreeEvent,
-                });
-                setRegistrationResult(normalized);
-                setStep('CONFIRMED');
-                await discardDraftRef.current?.();
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                return;
-              }
-            }
-            registrationPaymentRef.current = null;
-            setIsAlreadyRegistered(true);
-            setConflictMessage(retryRes.data.message || 'You are already registered for this event.');
-            setSubmitError(null);
-            setStep('REVIEW');
-            return;
-          }
+        if (await handleDeterministicRejection(retryRes.data)) {
+          return;
         }
       } catch (retryNetErr) {
         console.warn('[SubEventRegister] Retry network error:', retryNetErr);
@@ -1525,15 +1616,12 @@ export function SubEventRegister() {
                     type="button"
                     onClick={() => {
                       setMode('TEAM');
-                      if (teamMembers.length === 0) {
-                        setTeamMembers([{
-                          id: crypto.randomUUID(),
-                          name: '',
-                          roll_number: '',
-                          department: '',
-                          year_of_study: 3,
-                          college: '',
-                        }]);
+                      const minExtra = Math.max(1, minAllowedTeamSize - 1);
+                      if (teamMembers.length < minExtra) {
+                        setTeamMembers((prev) => [
+                          ...prev,
+                          ...Array.from({ length: minExtra - prev.length }, () => createEmptyTeamMember()),
+                        ]);
                       }
                     }}
                     className={`p-4 rounded-2xl border text-left transition flex items-center gap-3 cursor-pointer ${
@@ -1548,7 +1636,7 @@ export function SubEventRegister() {
                     <div>
                       <div className="text-sm font-black text-gray-900">Team Participation</div>
                       <div className="text-[11px] text-gray-500 font-bold">
-                        {isFreeEvent ? 'Fee: FREE' : `Fee: ₹${subEvent.fee_amount_team || 0}`} (Max {maxAllowedTeamSize})
+                        {isFreeEvent ? 'Fee: FREE' : `Fee: ₹${subEvent.fee_amount_team || 0}`} ({minAllowedTeamSize === maxAllowedTeamSize ? `${maxAllowedTeamSize} Members` : `${minAllowedTeamSize}–${maxAllowedTeamSize} Members`})
                       </div>
                     </div>
                   </button>
@@ -1559,13 +1647,13 @@ export function SubEventRegister() {
             {/* Team Configuration */}
             {mode === 'TEAM' && (
               <div className="space-y-4 p-5 bg-blue-50/30 rounded-2xl border border-blue-100">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <h3 className="text-xs font-black uppercase tracking-wider text-kits-blue flex items-center gap-1.5">
                     <Users className="h-4 w-4" />
                     Team Details
                   </h3>
-                  <span className="text-[11px] font-bold text-gray-500">
-                    {currentTotalTeamSize} / {maxAllowedTeamSize} Members
+                  <span className="text-[11px] font-bold text-gray-600">
+                    {currentTotalTeamSize} Members (Required: {minAllowedTeamSize === maxAllowedTeamSize ? maxAllowedTeamSize : `${minAllowedTeamSize}–${maxAllowedTeamSize}`})
                   </span>
                 </div>
 
@@ -1587,10 +1675,17 @@ export function SubEventRegister() {
 
             {/* Primary Participant / Leader Profile */}
             <div className="space-y-4">
-              <h3 className="text-xs font-black uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
-                <User className="h-4 w-4 text-kits-red" />
-                {mode === 'TEAM' ? 'Team Leader Profile' : 'Participant Profile'}
-              </h3>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="text-xs font-black uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+                  <User className="h-4 w-4 text-kits-red" />
+                  {mode === 'TEAM' ? 'Team Leader Information' : 'Participant Profile'}
+                </h3>
+                {mode === 'TEAM' && (
+                  <span className="text-[11px] text-gray-500 font-medium">
+                    Prefilled from your EOS account — review and update if needed
+                  </span>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -1643,20 +1738,61 @@ export function SubEventRegister() {
                   </select>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Year of Study <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={leaderYear}
+                      onChange={(e) => setLeaderYear(Number(e.target.value))}
+                      className="w-full px-3 py-2.5 text-xs bg-white border border-gray-300 rounded-xl focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+                    >
+                      <option value={1}>1st Year</option>
+                      <option value={2}>2nd Year</option>
+                      <option value={3}>3rd Year</option>
+                      <option value={4}>4th Year</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Section <span className="text-red-500">*</span>
+                    </label>
+                    <SectionSelectorInput
+                      value={leaderSection}
+                      onChange={setLeaderSection}
+                      required
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
-                    Year of Study <span className="text-red-500">*</span>
+                    Email Address <span className="text-red-500">*</span>
                   </label>
-                  <select
-                    value={leaderYear}
-                    onChange={(e) => setLeaderYear(Number(e.target.value))}
+                  <input
+                    type="email"
+                    required
+                    value={leaderEmail}
+                    onChange={(e) => setLeaderEmail(e.target.value)}
+                    placeholder="student@college.edu"
                     className="w-full px-3.5 py-2.5 text-xs bg-white border border-gray-300 rounded-xl focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
-                  >
-                    <option value={1}>1st Year (Freshman)</option>
-                    <option value={2}>2nd Year (Sophomore)</option>
-                    <option value={3}>3rd Year (Junior)</option>
-                    <option value={4}>4th Year (Senior)</option>
-                  </select>
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Mobile Number <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={leaderPhone}
+                    onChange={(e) => setLeaderPhone(e.target.value)}
+                    placeholder="10-digit mobile number"
+                    className="w-full px-3.5 py-2.5 text-xs font-mono bg-white border border-gray-300 rounded-xl focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+                  />
                 </div>
 
                 <div className="sm:col-span-2">
@@ -1691,20 +1827,23 @@ export function SubEventRegister() {
                 </div>
 
                 <div className="space-y-4">
-                  {teamMembers.map((member, idx) => (
+                  {teamMembers.map((member, idx) => {
+                    const minExtraMembers = Math.max(1, minAllowedTeamSize - 1);
+                    return (
                     <div key={member.id} className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3 relative">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-black text-gray-700">
                           Member #{idx + 2}
                         </span>
-                        {teamMembers.length > 1 && (
+                        {teamMembers.length > minExtraMembers && (
                           <button
                             type="button"
                             onClick={() => handleRemoveMember(idx)}
-                            className="text-gray-400 hover:text-red-600 transition p-1 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-gray-500 hover:text-red-600 transition px-2 py-1 rounded-lg hover:bg-red-50 cursor-pointer"
                             title="Remove Member"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Remove Member</span>
                           </button>
                         )}
                       </div>
@@ -1726,7 +1865,7 @@ export function SubEventRegister() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-gray-600 mb-1">
-                            Roll Number <span className="text-red-500">*</span>
+                            Roll Number / Hall Ticket <span className="text-red-500">*</span>
                           </label>
                           <input
                             type="text"
@@ -1760,20 +1899,62 @@ export function SubEventRegister() {
                           </select>
                         </div>
 
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                              Year of Study <span className="text-red-500">*</span>
+                            </label>
+                            <select
+                              value={member.year_of_study}
+                              onChange={(e) => handleMemberChange(idx, 'year_of_study', Number(e.target.value))}
+                              className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+                            >
+                              <option value={1}>1st Year</option>
+                              <option value={2}>2nd Year</option>
+                              <option value={3}>3rd Year</option>
+                              <option value={4}>4th Year</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                              Section <span className="text-red-500">*</span>
+                            </label>
+                            <SectionSelectorInput
+                              value={member.section}
+                              onChange={(sec) => handleMemberChange(idx, 'section', sec)}
+                              compact
+                              required
+                            />
+                          </div>
+                        </div>
+
                         <div>
                           <label className="block text-[11px] font-bold text-gray-600 mb-1">
-                            Year <span className="text-red-500">*</span>
+                            Email Address <span className="text-red-500">*</span>
                           </label>
-                          <select
-                            value={member.year_of_study}
-                            onChange={(e) => handleMemberChange(idx, 'year_of_study', Number(e.target.value))}
+                          <input
+                            type="email"
+                            required
+                            value={member.email}
+                            onChange={(e) => handleMemberChange(idx, 'email', e.target.value)}
+                            placeholder="member@college.edu"
                             className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
-                          >
-                            <option value={1}>1st Year</option>
-                            <option value={2}>2nd Year</option>
-                            <option value={3}>3rd Year</option>
-                            <option value={4}>4th Year</option>
-                          </select>
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                            Mobile Number <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="tel"
+                            required
+                            value={member.phone}
+                            onChange={(e) => handleMemberChange(idx, 'phone', e.target.value)}
+                            placeholder="10-digit mobile number"
+                            className="w-full px-3 py-2 text-xs font-mono bg-white border border-gray-300 rounded-lg focus:border-kits-blue focus:ring-1 focus:ring-kits-blue"
+                          />
                         </div>
 
                         <div className="sm:col-span-2">
@@ -1787,7 +1968,8 @@ export function SubEventRegister() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               </div>
             )}
@@ -1941,8 +2123,12 @@ export function SubEventRegister() {
                   <span className="font-black text-gray-900">{leaderName} ({leaderRoll})</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
-                  <span className="text-gray-500 font-bold">Department & Year:</span>
-                  <span className="font-bold text-gray-800">{leaderDept} • Year {leaderYear}</span>
+                  <span className="text-gray-500 font-bold">Department, Year & Section:</span>
+                  <span className="font-bold text-gray-800">{leaderDept} • Year {leaderYear} • Sec {leaderSection}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-gray-100">
+                  <span className="text-gray-500 font-bold">Contact Info:</span>
+                  <span className="font-bold text-gray-800">{leaderEmail} • {leaderPhone}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500 font-bold">Institution:</span>
@@ -1959,11 +2145,11 @@ export function SubEventRegister() {
                       <span className="text-gray-500 font-bold block mb-1.5">Registered Team Members ({currentTotalTeamSize}):</span>
                       <div className="space-y-1.5 pl-3 border-l-2 border-kits-blue">
                         <div className="font-bold text-gray-900">
-                          1. {leaderName} ({leaderRoll}) — <span className="text-amber-800 font-extrabold">Leader</span> • {leaderDept} • Year {leaderYear} • {leaderCollege}
+                          1. {leaderName} ({leaderRoll}) — <span className="text-amber-800 font-extrabold">Leader</span> • {leaderDept} • Year {leaderYear} • Sec {leaderSection} • {leaderEmail} • {leaderPhone} • {leaderCollege}
                         </div>
                         {teamMembers.map((m, i) => (
                           <div key={m.id || i} className="text-gray-700 font-medium">
-                            {i + 2}. {m.name} ({m.roll_number}) • {m.department} • Year {m.year_of_study} • {m.college}
+                            {i + 2}. {m.name} ({m.roll_number}) • {m.department} • Year {m.year_of_study} • Sec {m.section} • {m.email} • {m.phone} • {m.college}
                           </div>
                         ))}
                       </div>
@@ -2073,8 +2259,9 @@ export function SubEventRegister() {
             <div className="flex flex-col-reverse xs:flex-row xs:items-center justify-between gap-3 pt-4 border-t border-gray-100">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setStep('DETAILS')}
-                className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50 transition cursor-pointer"
+                className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Back & Edit</span>
@@ -2250,8 +2437,9 @@ export function SubEventRegister() {
             <div className="flex flex-col-reverse xs:flex-row xs:items-center justify-between gap-3 pt-4 border-t border-gray-100">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setStep('REVIEW')}
-                className="w-full xs:w-auto px-5 py-2.5 text-xs font-bold text-gray-600 hover:text-gray-900 transition cursor-pointer text-center"
+                className="w-full xs:w-auto px-5 py-2.5 text-xs font-bold text-gray-600 hover:text-gray-900 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer text-center"
               >
                 Back to Review
               </button>
@@ -2359,6 +2547,50 @@ export function SubEventRegister() {
                 </p>
               </div>
 
+              {/* Authoritative Confirmation Summary Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs bg-gray-50 p-4 rounded-2xl border border-gray-200">
+                <div>
+                  <span className="text-[9px] font-black uppercase text-gray-400 block">Registration ID</span>
+                  <span className="font-mono font-bold text-gray-900 select-all break-all text-[11px]">
+                    {regData.id}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-black uppercase text-gray-400 block">Event & Sub-Event</span>
+                  <span className="font-bold text-gray-900 block truncate">
+                    {subEvent.name} ({event.name})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-black uppercase text-gray-400 block">Registration Status</span>
+                  <span className="font-black text-emerald-700">
+                    {regData.status || 'CONFIRMED'}
+                  </span>
+                </div>
+                {subEvent.start_time && (
+                  <div>
+                    <span className="text-[9px] font-black uppercase text-gray-400 block">Schedule</span>
+                    <span className="font-mono font-bold text-gray-800">
+                      {formatDateTime12h(subEvent.start_time)}
+                    </span>
+                  </div>
+                )}
+                {subEvent.venue && (
+                  <div>
+                    <span className="text-[9px] font-black uppercase text-gray-400 block">Venue</span>
+                    <span className="font-bold text-gray-800 block truncate">
+                      {subEvent.venue}
+                    </span>
+                  </div>
+                )}
+                <div>
+                  <span className="text-[9px] font-black uppercase text-gray-400 block">Verification Token</span>
+                  <span className="font-mono font-bold text-kits-blue">
+                    {regData.team?.members?.[0]?.manual_token || `KITS-EOS-${subEvent.name.toUpperCase()}-0000000000`}
+                  </span>
+                </div>
+              </div>
+
               {/* Details & Quick Action Buttons */}
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
                 <div className="text-xs space-y-1 w-full sm:w-auto">
@@ -2370,9 +2602,6 @@ export function SubEventRegister() {
                       <span className="font-bold">Team:</span> {teamName} ({currentTotalTeamSize} members)
                     </div>
                   )}
-                  <div className="text-gray-500 font-mono text-[11px]">
-                    <span className="font-bold font-sans">Token:</span> {regData.team?.members?.[0]?.manual_token || `KITS-EOS-${subEvent.name.toUpperCase()}-0000000000`}
-                  </div>
                 </div>
 
                 <div className="flex items-center gap-3 w-full sm:w-auto">

@@ -21,6 +21,7 @@
     "noFallthroughCasesInSwitch": true,
 
     /* Base URL for Monorepo */
+    "ignoreDeprecations": "5.0",
     "baseUrl": ".",
     "paths": {
       "@kits-eos/shared/*": ["packages/shared/src/*"]

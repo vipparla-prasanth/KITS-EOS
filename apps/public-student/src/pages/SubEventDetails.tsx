@@ -262,7 +262,11 @@ export function SubEventDetails() {
               <span className="text-[10px] font-extrabold uppercase text-gray-400 block mb-0.5">Participation</span>
               <span className="text-xs font-black text-gray-900 flex items-center gap-1">
                 {subEvent.participation_type === 'SOLO' ? <User className="h-3.5 w-3.5 text-kits-red" /> : <Users className="h-3.5 w-3.5 text-kits-blue" />}
-                {subEvent.participation_type} {subEvent.participation_type !== 'SOLO' && `(Max ${subEvent.max_team_size})`}
+                {subEvent.participation_type} {subEvent.participation_type !== 'SOLO' && (() => {
+                  const minSz = Math.max(2, Number(subEvent.min_team_size || 2));
+                  const maxSz = Math.max(minSz, Number(subEvent.max_team_size || 4));
+                  return minSz === maxSz ? `(${maxSz} Members)` : `(${minSz}–${maxSz} Members)`;
+                })()}
               </span>
             </div>
 

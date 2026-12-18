@@ -27,19 +27,28 @@ import {
   FileSpreadsheet,
   X,
   ChevronRight,
+  ArrowUpDown,
+  ChevronLeft,
 } from 'lucide-react';
 import {
   assessmentService,
+  ASSESSMENT_DEPARTMENTS,
   supabase,
   formatElapsedTime,
+  formatMarks,
   generateQuestionAnalyticsCsv,
   generateLeaderboardCsv,
   generateOptionDistributionCsv,
   generateIndividualStudentPerformanceCsv,
+  matchesCohortDepartment,
+  matchesCohortYear,
+  matchesCohortSection,
   type AssessmentLiveHostSnapshot,
   type AssessmentLiveEvent,
   type StudentAssessmentDetailedReport,
+  EvalixLogo,
 } from '@kits-eos/shared';
+import { AudienceFilterBar, type AudienceFilterValues } from '../../components/assessments/AudienceFilterBar';
 import {
   getCoordinatorSessionToken,
   getCoordinatorSession,
@@ -81,6 +90,11 @@ export function AssessmentLiveHost() {
   // Interactive UI State
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'TERMINATED' | 'EXPIRED'>('ALL');
+  const [cohortFilter, setCohortFilter] = useState<AudienceFilterValues>({
+    department: 'ALL',
+    year: 'ALL',
+    section: 'ALL',
+  });
   const [activeHostTab, setActiveHostTab] = useState<'PARTICIPANTS' | 'ACTIVITY' | 'QUESTIONS' | 'SCOREBOARD'>('PARTICIPANTS');
 
   // Early Closure Modal State
@@ -497,12 +511,107 @@ export function AssessmentLiveHost() {
         sQuery === '' ||
         (p.student_name || '').toLowerCase().includes(sQuery) ||
         (p.roll_number || '').toLowerCase().includes(sQuery) ||
+        (p.department || '').toLowerCase().includes(sQuery) ||
+        (p.section || '').toLowerCase().includes(sQuery) ||
         ((p as any).college_name || p.college || '').toLowerCase().includes(sQuery);
 
       const matchesStatus = statusFilter === 'ALL' || p.status === statusFilter;
-      return matchesSearch && matchesStatus;
+      const matchesDept = matchesCohortDepartment(p.department, cohortFilter.department);
+      const matchesYear = matchesCohortYear(
+        (p as any).academic_year ?? p.year_of_study,
+        cohortFilter.year
+      );
+      const matchesSec = matchesCohortSection(p.section, cohortFilter.section);
+
+      return matchesSearch && matchesStatus && matchesDept && matchesYear && matchesSec;
     });
-  }, [snapshot?.participants, searchQuery, statusFilter]);
+  }, [snapshot?.participants, searchQuery, statusFilter, cohortFilter]);
+
+  // Participant Table Sorting & Pagination State
+  const [participantSortField, setParticipantSortField] = useState<'CANDIDATE' | 'STATUS' | 'PROGRESS' | 'TIME' | 'STRIKES' | 'SCORE'>('PROGRESS');
+  const [participantSortDirection, setParticipantSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [participantCurrentPage, setParticipantCurrentPage] = useState(1);
+  const [participantPageSize, setParticipantPageSize] = useState<number>(25);
+
+  // Reset to page 1 on search or filter change
+  useEffect(() => {
+    setParticipantCurrentPage(1);
+  }, [searchQuery, statusFilter, cohortFilter]);
+
+  const handleSort = (field: 'CANDIDATE' | 'STATUS' | 'PROGRESS' | 'TIME' | 'STRIKES' | 'SCORE') => {
+    if (participantSortField === field) {
+      setParticipantSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setParticipantSortField(field);
+      setParticipantSortDirection(field === 'CANDIDATE' || field === 'STATUS' ? 'asc' : 'desc');
+    }
+    setParticipantCurrentPage(1);
+  };
+
+  const sortedParticipants = useMemo(() => {
+    const list = [...filteredParticipants];
+    return list.sort((a, b) => {
+      let comparison = 0;
+      switch (participantSortField) {
+        case 'CANDIDATE': {
+          const nameA = (a.student_name || '').toLowerCase();
+          const nameB = (b.student_name || '').toLowerCase();
+          comparison = nameA.localeCompare(nameB);
+          if (comparison === 0) {
+            comparison = (a.roll_number || '').localeCompare(b.roll_number || '');
+          }
+          break;
+        }
+        case 'STATUS': {
+          const statusOrder: Record<string, number> = {
+            IN_PROGRESS: 1,
+            SUBMITTED: 2,
+            EXPIRED: 3,
+            TERMINATED: 4,
+          };
+          const orderA = statusOrder[a.status] || 99;
+          const orderB = statusOrder[b.status] || 99;
+          comparison = orderA - orderB;
+          break;
+        }
+        case 'PROGRESS': {
+          const ansA = a.answered_count ?? 0;
+          const ansB = b.answered_count ?? 0;
+          comparison = ansA - ansB;
+          break;
+        }
+        case 'TIME': {
+          const timeA = a.elapsed_seconds ?? 0;
+          const timeB = b.elapsed_seconds ?? 0;
+          comparison = timeA - timeB;
+          break;
+        }
+        case 'STRIKES': {
+          const strikeA = a.strike_count ?? 0;
+          const strikeB = b.strike_count ?? 0;
+          comparison = strikeA - strikeB;
+          break;
+        }
+        case 'SCORE': {
+          const scoreA = Number(a.question_score ?? a.score ?? -1);
+          const scoreB = Number(b.question_score ?? b.score ?? -1);
+          comparison = scoreA - scoreB;
+          break;
+        }
+        default:
+          comparison = 0;
+      }
+      return participantSortDirection === 'asc' ? comparison : -comparison;
+    });
+  }, [filteredParticipants, participantSortField, participantSortDirection]);
+
+  // Paginated Slice
+  const totalParticipantPages = Math.max(1, Math.ceil(sortedParticipants.length / (participantPageSize === -1 ? sortedParticipants.length || 1 : participantPageSize)));
+  const paginatedParticipants = useMemo(() => {
+    if (participantPageSize === -1) return sortedParticipants;
+    const start = (participantCurrentPage - 1) * participantPageSize;
+    return sortedParticipants.slice(start, start + participantPageSize);
+  }, [sortedParticipants, participantCurrentPage, participantPageSize]);
 
   // 1. Error State with Actionable Retry (Prioritized over loading to prevent masking)
   if (error && !snapshot) {
@@ -608,13 +717,48 @@ export function AssessmentLiveHost() {
   // 3. Loading Screen (KITS-EOS Brand Theme: Clean light surface, KITS Red spinner, NO PURPLE)
   if (loading && !snapshot) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-        <div className="relative">
-          <div className="w-14 h-14 rounded-full border-4 border-gray-200 border-t-[#C8102E] animate-spin" />
-          <Radio className="w-6 h-6 text-[#003366] absolute inset-0 m-auto animate-pulse" />
+      <div className="min-h-screen bg-gray-50 p-4 sm:p-6 space-y-6 max-w-7xl mx-auto font-sans" role="status" aria-busy="true">
+        {/* Header Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-4 sm:p-6 shadow-2xs flex items-center justify-between motion-safe:animate-pulse">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-32 bg-gray-200 rounded-xl" />
+            <div className="h-5 w-48 bg-gray-100 rounded" />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="h-9 w-24 bg-gray-100 rounded-xl" />
+            <div className="h-9 w-28 bg-red-100 rounded-xl" />
+          </div>
         </div>
-        <h2 className="mt-5 text-base font-extrabold text-[#003366] tracking-tight">Initializing Live Host Console...</h2>
-        <p className="mt-1 text-xs text-gray-500 font-mono">Connecting to real-time examination telemetry</p>
+
+        {/* Central Connecting Telemetry Banner */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-8 text-center shadow-2xs space-y-3">
+          <div className="relative inline-block">
+            <div className="w-12 h-12 rounded-full border-4 border-gray-200 border-t-[#C8102E] animate-spin" />
+            <Radio className="w-5 h-5 text-[#003366] absolute inset-0 m-auto animate-pulse" />
+          </div>
+          <h2 className="text-base font-extrabold text-[#003366] tracking-tight">Initializing Live Host Console...</h2>
+          <p className="text-xs text-gray-500 font-mono">Connecting to real-time examination telemetry</p>
+        </div>
+
+        {/* Stat Cards Skeleton */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 motion-safe:animate-pulse">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs space-y-2">
+              <div className="h-3 w-16 bg-gray-100 rounded" />
+              <div className="h-7 w-20 bg-gray-200 rounded-lg" />
+            </div>
+          ))}
+        </div>
+
+        {/* Live Board Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-6 shadow-2xs space-y-4 motion-safe:animate-pulse">
+          <div className="h-4 w-40 bg-gray-200 rounded" />
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-14 bg-gray-50 rounded-xl" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -628,17 +772,18 @@ export function AssessmentLiveHost() {
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 selection:bg-[#C8102E] selection:text-white">
-      {/* Top Live Broadcast Header (KITS-EOS Brand Theme: White surface, Navy typography, Red accents) */}
+      {/* Top Live Broadcast Header (Official EVALIX Brand Theme: White surface, Navy typography, Red accents) */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-gray-200/90 px-4 sm:px-6 py-3.5 shadow-sm">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center space-x-3.5">
             <button
               onClick={() => navigate(isCoordinator ? '/coordinator' : `/admin/assessments/${assessmentId}`)}
-              className="p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-xl transition border border-gray-200"
+              className="p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-xl transition border border-gray-200 cursor-pointer"
               title="Return"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
+            <EvalixLogo size="md" variant="emblem" shape="rounded" bordered />
             <div className="flex items-center space-x-2.5">
               <div className="p-2 bg-red-50 rounded-xl text-[#C8102E] border border-red-200 shadow-sm">
                 <Radio className="w-4 h-4 animate-pulse" />
@@ -1030,6 +1175,22 @@ export function AssessmentLiveHost() {
         {/* TAB 1: Live Participant Table */}
         {activeHostTab === 'PARTICIPANTS' && (
           <div className="space-y-4">
+            {/* Cohort Filters (Department, Year, Section) */}
+            <AudienceFilterBar
+              values={cohortFilter}
+              onChange={setCohortFilter}
+              onReset={() => {
+                setCohortFilter({ department: 'ALL', year: 'ALL', section: 'ALL' });
+                setSearchQuery('');
+                setStatusFilter('ALL');
+              }}
+              data={snapshot?.participants || []}
+              departmentsList={[...ASSESSMENT_DEPARTMENTS]}
+              totalFilteredCount={filteredParticipants.length}
+              totalCount={snapshot?.participants?.length ?? 0}
+              compact
+            />
+
             {/* Search and Filters */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-gray-200 shadow-sm">
               <div className="relative flex-1">
@@ -1065,23 +1226,105 @@ export function AssessmentLiveHost() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] tracking-wider border-b border-gray-200">
                     <tr>
-                      <th className="py-3 px-4 font-bold">Candidate</th>
-                      <th className="py-3 px-4 font-bold">Status</th>
-                      <th className="py-3 px-4 font-bold">Progress</th>
-                      <th className="py-3 px-4 font-bold">Elapsed Time</th>
-                      <th className="py-3 px-4 font-bold">Proctoring Strikes</th>
-                      <th className="py-3 px-4 font-bold text-right">Score / Rank</th>
+                      <th
+                        onClick={() => handleSort('CANDIDATE')}
+                        className="py-3 px-4 font-bold cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Candidate Name"
+                      >
+                        <div className="flex items-center space-x-1">
+                          <span>Candidate</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'CANDIDATE' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort('STATUS')}
+                        className="py-3 px-4 font-bold cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Attempt Status"
+                      >
+                        <div className="flex items-center space-x-1">
+                          <span>Status</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'STATUS' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort('PROGRESS')}
+                        className="py-3 px-4 font-bold cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Questions Answered"
+                      >
+                        <div className="flex items-center space-x-1">
+                          <span>Progress</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'PROGRESS' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort('TIME')}
+                        className="py-3 px-4 font-bold cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Elapsed Time"
+                      >
+                        <div className="flex items-center space-x-1">
+                          <span>Elapsed Time</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'TIME' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort('STRIKES')}
+                        className="py-3 px-4 font-bold cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Proctoring Strikes"
+                      >
+                        <div className="flex items-center space-x-1">
+                          <span>Proctoring Strikes</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'STRIKES' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => handleSort('SCORE')}
+                        className="py-3 px-4 font-bold text-right cursor-pointer hover:bg-gray-100 transition select-none group"
+                        title="Sort by Score or Rank"
+                      >
+                        <div className="flex items-center justify-end space-x-1">
+                          <span>Score / Rank</span>
+                          <ArrowUpDown className={`w-3 h-3 ${participantSortField === 'SCORE' ? 'text-[#C8102E]' : 'text-gray-400 group-hover:text-gray-600'}`} />
+                        </div>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {(filteredParticipants?.length ?? 0) === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-12 text-center text-gray-500 text-xs">
-                          No active participants match the filter criteria.
+                        <td colSpan={6} className="py-12 text-center text-gray-500 text-xs space-y-2">
+                          <div>No active participants match the filter criteria.</div>
+                          {(searchQuery.trim() !== '' ||
+                            statusFilter !== 'ALL' ||
+                            cohortFilter.department !== 'ALL' ||
+                            cohortFilter.year !== 'ALL' ||
+                            cohortFilter.section !== 'ALL') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCohortFilter({ department: 'ALL', year: 'ALL', section: 'ALL' });
+                                setSearchQuery('');
+                                setStatusFilter('ALL');
+                              }}
+                              className="inline-flex items-center px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                            >
+                              Clear Filters
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ) : (
-                      filteredParticipants.map((p) => {
+                      paginatedParticipants.map((p) => {
+                        const authoritativeTotal =
+                          (snapshot?.assessment?.total_questions_count && snapshot.assessment.total_questions_count > 0 ? snapshot.assessment.total_questions_count : null) ??
+                          (snapshot?.question_progress?.length && snapshot.question_progress.length > 0 ? snapshot.question_progress.length : null) ??
+                          40;
+
+                        const totalQuestions =
+                          (p.total_questions && p.total_questions > 0 ? p.total_questions : null) ??
+                          ((p as any).total_questions_count && (p as any).total_questions_count > 0 ? (p as any).total_questions_count : null) ??
+                          authoritativeTotal;
+                        const answeredCount = p.answered_count ?? 0;
+
                         return (
                           <tr key={p.attempt_id} className="hover:bg-gray-50 transition">
                             <td className="py-3.5 px-4">
@@ -1099,7 +1342,7 @@ export function AssessmentLiveHost() {
                                 <span className="font-bold text-gray-900">{p.student_name}</span>
                               )}
                               <p className="text-[10px] text-gray-500 font-mono">
-                                {p.roll_number} • {p.college}
+                                {p.roll_number} {p.department && p.department !== 'N/A' ? `• ${p.department}` : ''} {p.section && p.section !== 'N/A' ? `• Sec ${p.section}` : ''} • {p.college}
                               </p>
                             </td>
 
@@ -1122,13 +1365,13 @@ export function AssessmentLiveHost() {
                             <td className="py-3.5 px-4">
                               <div className="flex items-center space-x-2">
                                 <span className="font-mono font-bold text-gray-800">
-                                  {p.answered_count} / {p.total_questions}
+                                  {answeredCount} / {totalQuestions}
                                 </span>
                                 <div className="w-16 bg-gray-100 border border-gray-200 rounded-full h-1.5 overflow-hidden">
                                   <div
                                     className="bg-[#C8102E] h-1.5 rounded-full transition-all duration-300"
                                     style={{
-                                      width: `${p.total_questions > 0 ? (p.answered_count * 100) / p.total_questions : 0}%`,
+                                      width: `${totalQuestions > 0 ? (answeredCount * 100) / totalQuestions : 0}%`,
                                     }}
                                   />
                                 </div>
@@ -1159,10 +1402,10 @@ export function AssessmentLiveHost() {
                             <td className="py-3.5 px-4 text-right">
                               {p.score !== null && p.score !== undefined ? (
                                 <div>
-                                  <span className="font-bold text-gray-900 text-sm font-mono">{p.question_score ?? p.score} pts</span>
+                                  <span className="font-bold text-gray-900 text-sm font-mono">{formatMarks(p.question_score ?? p.score)} pts</span>
                                   {p.percentage !== null && (
                                     <p className="text-[10px] text-gray-500">
-                                      {p.percentage}% {p.is_passed ? '• Passed' : '• Below threshold'}
+                                      {formatMarks(p.percentage)}% {p.is_passed ? '• Passed' : '• Below threshold'}
                                     </p>
                                   )}
                                   {p.rank && (
@@ -1183,6 +1426,70 @@ export function AssessmentLiveHost() {
                 </table>
               </div>
             </div>
+
+            {/* Pagination Controls */}
+            {filteredParticipants.length > 0 && (
+              <div className="bg-white px-4 py-3 rounded-2xl border border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-700 shadow-sm">
+                <div className="flex items-center space-x-2">
+                  <span>
+                    Showing <span className="font-bold font-mono text-gray-900">{participantPageSize === -1 ? 1 : Math.min(filteredParticipants.length, (participantCurrentPage - 1) * participantPageSize + 1)}</span> to{' '}
+                    <span className="font-bold font-mono text-gray-900">{participantPageSize === -1 ? filteredParticipants.length : Math.min(filteredParticipants.length, participantCurrentPage * participantPageSize)}</span> of{' '}
+                    <span className="font-bold font-mono text-gray-900">{filteredParticipants.length}</span> candidates
+                  </span>
+                  {filteredParticipants.length !== (snapshot?.participants?.length ?? 0) && (
+                    <span className="text-gray-400">
+                      (filtered from {snapshot?.participants?.length ?? 0} total)
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center space-x-4 flex-wrap gap-y-2">
+                  <div className="flex items-center space-x-1.5">
+                    <label className="text-gray-500 font-medium">Rows per page:</label>
+                    <select
+                      value={participantPageSize}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setParticipantPageSize(val);
+                        setParticipantCurrentPage(1);
+                      }}
+                      className="px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#C8102E]"
+                    >
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                      <option value={-1}>All ({filteredParticipants.length})</option>
+                    </select>
+                  </div>
+
+                  {participantPageSize !== -1 && (
+                    <div className="flex items-center space-x-1">
+                      <button
+                        type="button"
+                        onClick={() => setParticipantCurrentPage((prev) => Math.max(1, prev - 1))}
+                        disabled={participantCurrentPage <= 1}
+                        className="p-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-gray-700"
+                        title="Previous Page"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="px-2 py-1 font-mono font-bold text-gray-800">
+                        Page {participantCurrentPage} of {totalParticipantPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setParticipantCurrentPage((prev) => Math.min(totalParticipantPages, prev + 1))}
+                        disabled={participantCurrentPage >= totalParticipantPages}
+                        className="p-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-gray-700"
+                        title="Next Page"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

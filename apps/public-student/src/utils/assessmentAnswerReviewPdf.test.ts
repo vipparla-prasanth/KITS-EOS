@@ -613,7 +613,8 @@ describe('Assessment Result PDF: Complete Answer Review', () => {
       const normalizedPdfString = rawPdfString
         .replace(/\\\(/g, '(')
         .replace(/\\\)/g, ')')
-        .replace(/\x95/g, '•');
+        .replace(/\x95/g, '•')
+        .replace(/\x96/g, '–');
 
       // 1. Assert standard badge text is present in the document
       expect(normalizedPdfString).toContain('Your Choice (Correct)');
@@ -629,16 +630,174 @@ describe('Assessment Result PDF: Complete Answer Review', () => {
       expect(rawPdfString).not.toContain("Marks '");
       expect(rawPdfString).not.toContain("Marks [");
 
-      // 5. Assert question headings and True/False presence
-      expect(normalizedPdfString).toContain('QUESTION 1 OF 10 • MCQ');
-      expect(normalizedPdfString).toContain('QUESTION 3 OF 10 • TRUE / FALSE');
-      expect(normalizedPdfString).toContain('QUESTION 4 OF 10 • TRUE / FALSE');
-      expect(normalizedPdfString).toContain('QUESTION 5 OF 10 • MCQ');
-      expect(normalizedPdfString).toContain('QUESTION 9 OF 10 • TRUE / FALSE');
+      // 5. Assert question headings and question-type labels
+      expect(normalizedPdfString).toContain('QUESTION 1 OF 10 • MULTIPLE CHOICE QUESTION');
+      expect(normalizedPdfString).toContain('QUESTION 3 OF 10 • TRUE / FALSE QUESTION');
+      expect(normalizedPdfString).toContain('QUESTION 4 OF 10 • TRUE / FALSE QUESTION');
+      expect(normalizedPdfString).toContain('QUESTION 5 OF 10 • MULTIPLE CHOICE QUESTION');
+      expect(normalizedPdfString).toContain('QUESTION 9 OF 10 • TRUE / FALSE QUESTION');
 
-      // 6. Assert multi-page running pagination
+      // 6. Assert institutional branding & respectful outcome messaging
+      expect(normalizedPdfString).toContain('OFFICIAL CANDIDATE ASSESSMENT REPORT');
+      expect(normalizedPdfString).toContain('KITSA | Evalix');
+      expect(normalizedPdfString).toContain('CONGRATULATIONS – PASSING STANDARD ACHIEVED');
+
+      // 7. Assert multi-page running pagination
       expect(normalizedPdfString).toContain('Page 1 of');
       expect(normalizedPdfString).toContain(`Page ${totalPages} of ${totalPages}`);
+    });
+  });
+
+  describe('8. Descriptive Question Formatting, Evaluation & Academic Review', () => {
+    it('properly renders descriptive questions with Candidate Submitted Answer, Evaluation Result, and Model Answer', async () => {
+      const descriptiveQuestions: AssessmentQuestion[] = [
+        {
+          id: 'q-desc-1',
+          assessment_id: 'asm-desc',
+          question_text: 'Write the syntax for declaration of a one-dimensional array in C.',
+          question_type: 'DESCRIPTIVE',
+          points: 4,
+          sort_order: 1,
+          explanation: 'data_type array_name[array_size];',
+        },
+        {
+          id: 'q-desc-2',
+          assessment_id: 'asm-desc',
+          question_text: 'Write a C program to swap two integer variables without using a third variable.',
+          question_type: 'DESCRIPTIVE',
+          points: 5,
+          sort_order: 2,
+          explanation: '#include <stdio.h>\nint main() {\n    int a, b;\n    scanf("%d %d", &a, &b);\n    a = a + b;\n    b = a - b;\n    a = a - b;\n    return 0;\n}',
+        },
+        {
+          id: 'q-desc-3',
+          assessment_id: 'asm-desc',
+          question_text: 'Write an algorithm to find the radius of a circle.',
+          question_type: 'DESCRIPTIVE',
+          points: 4,
+          sort_order: 3,
+          explanation: 'Step 1: Read diameter or area\nStep 2: Calculate radius = diameter / 2\nStep 3: Print radius',
+        },
+      ];
+
+      const descriptiveAnswers: AssessmentAttemptAnswer[] = [
+        {
+          id: 'ans-desc-1',
+          attempt_id: 'att-desc',
+          question_id: 'q-desc-1',
+          text_answer: 'int arr[10];',
+          evaluation_status: 'EVALUATED',
+          points_awarded: 4,
+          is_correct: true,
+          answered_at: '2026-11-28T10:00:00Z',
+        },
+        {
+          id: 'ans-desc-2',
+          attempt_id: 'att-desc',
+          question_id: 'q-desc-2',
+          text_answer: 'a = a + b;\nb = a - b;\na = a - b;',
+          evaluation_status: 'EVALUATED',
+          points_awarded: 5,
+          is_correct: true,
+          answered_at: '2026-11-28T10:05:00Z',
+        },
+        {
+          id: 'ans-desc-3',
+          attempt_id: 'att-desc',
+          question_id: 'q-desc-3',
+          text_answer: null, // Candidate did not submit an answer
+          evaluation_status: 'EVALUATED',
+          points_awarded: 0,
+          is_correct: false,
+          answered_at: '2026-11-28T10:10:00Z',
+        },
+      ];
+
+      const pdf = await generateDetailedAssessmentResultPdf({
+        ...baseOptions,
+        assessmentTitle: 'C Programming – (Technical Quiz 2)',
+        studentName: 'Tamarapalli Akhila',
+        rollNumber: '26JK1A4227',
+        department: 'ARTIFICIAL INTELLIGENCE & MACHINE LEARNING',
+        college: 'KITS Akshar Institute of Technology',
+        rank: 1,
+        earnedScore: 9,
+        totalPoints: 13,
+        percentage: 69.2,
+        isPassed: true,
+        passingPercentage: 40,
+        totalQuestions: 3,
+        questions: descriptiveQuestions,
+        answers: descriptiveAnswers,
+        solutionsMap: {
+          'q-desc-1': { explanation: 'data_type array_name[array_size];' },
+          'q-desc-2': { explanation: '#include <stdio.h>\nint main() {\n    int a, b;\n    scanf("%d %d", &a, &b);\n    a = a + b;\n    b = a - b;\n    a = a - b;\n    return 0;\n}' },
+          'q-desc-3': { explanation: 'Step 1: Read diameter or area\nStep 2: Calculate radius = diameter / 2\nStep 3: Print radius' },
+        },
+        isClosed: true,
+      });
+
+      expect(pdf).toBeDefined();
+
+      const arrayBuffer = pdf.output('arraybuffer');
+      const rawPdfString = Buffer.from(arrayBuffer).toString('latin1');
+      const normalized = rawPdfString
+        .replace(/\\\(/g, '(')
+        .replace(/\\\)/g, ')')
+        .replace(/\x95/g, '•');
+
+      // 1. Verify descriptive question headings
+      expect(normalized).toContain('QUESTION 1 OF 3 • DESCRIPTIVE QUESTION');
+      expect(normalized).toContain('QUESTION 2 OF 3 • DESCRIPTIVE QUESTION');
+      expect(normalized).toContain('QUESTION 3 OF 3 • DESCRIPTIVE QUESTION');
+
+      // 2. Verify candidate submitted answer sections
+      expect(normalized).toContain("Candidate's Submitted Answer:");
+      expect(normalized).toContain('int arr[10];');
+      expect(normalized).toContain('a = a + b;');
+      expect(normalized).toContain('No Answer Submitted'); // For question 3
+
+      // 3. Verify evaluation result sections
+      expect(normalized).toContain('Evaluation Result: Status: EVALUATED • Marks Awarded: 4 / 4 Marks');
+      expect(normalized).toContain('Evaluation Result: Status: EVALUATED • Marks Awarded: 5 / 5 Marks');
+      expect(normalized).toContain('Evaluation Result: Status: EVALUATED • Marks Awarded: 0 / 4 Marks');
+
+      // 4. Verify model answer / academic explanation
+      expect(normalized).toContain('Model Answer / Academic Explanation:');
+      expect(normalized).toContain('data_type array_name[array_size];');
+
+      // 5. Verify Competition Rank 1 is rendered
+      expect(normalized).toContain('Rank 1');
+
+      // 6. Verify institutional branding
+      expect(normalized).toContain('OFFICIAL CANDIDATE ASSESSMENT REPORT');
+      expect(normalized).toContain('KITSA | Evalix');
+    });
+
+    it('renders encouraging outcome messaging when candidate does not achieve passing standard', async () => {
+      const failingOptions = {
+        ...baseOptions,
+        earnedScore: 15,
+        totalPoints: 50,
+        percentage: 30.0,
+        isPassed: false,
+        passingPercentage: 40,
+      };
+
+      const pdf = await generateDetailedAssessmentResultPdf(failingOptions);
+      expect(pdf).toBeDefined();
+
+      const arrayBuffer = pdf.output('arraybuffer');
+      const rawPdfString = Buffer.from(arrayBuffer).toString('latin1');
+      const normalized = rawPdfString
+        .replace(/\\\(/g, '(')
+        .replace(/\\\)/g, ')')
+        .replace(/\x95/g, '•');
+
+      // Verify respectful message for non-passing candidate
+      expect(normalized).toContain('KEEP LEARNING. KEEP IMPROVING.');
+      expect(normalized).toContain('This assessment is an opportunity to identify areas where you can improve.');
+      expect(normalized).toContain('Do not be discouraged by this result.');
     });
   });
 });

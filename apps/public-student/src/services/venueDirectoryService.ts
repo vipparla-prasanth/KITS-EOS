@@ -1,5 +1,4 @@
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { exportToExcel } from '@kits-eos/shared/src/utils/export';
 
 export interface VenueCoordinator {
   id: string;
@@ -175,7 +174,8 @@ export async function downloadVenueDirectoryExcel(
 
   const safeEventName = eventName ? eventName.replace(/\s+/g, '_') : 'General';
 
-  exportToExcel({
+  const { exportToExcel } = await import('@kits-eos/shared/src/utils/excelExport');
+  await exportToExcel({
     filename: eventName 
       ? `KITS-EOS-Venue-Directory-${safeEventName}.xlsx`
       : 'KITS-EOS-Event-Venue-Coordinator-Directory.xlsx',

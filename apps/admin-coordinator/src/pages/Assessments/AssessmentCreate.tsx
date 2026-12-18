@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  Calendar,
   Clock,
   Award,
   AlertCircle,
@@ -11,18 +10,26 @@ import {
   UserCheck,
   Sparkles,
   GraduationCap,
+  Building2,
 } from 'lucide-react';
 import {
   assessmentService,
   supabase,
   extractErrorMessage,
   ACADEMIC_YEARS,
+  ALL_YEARS_OPTION,
   ALL_DEPARTMENTS_OPTION,
   ALL_SECTIONS_OPTION,
   DEPARTMENTS,
   getSectionsForDepartment,
-  type AcademicYear,
+  normalizeGuestRequiredFields,
+  validateMandatorySectionSelection,
+  type GuestValidationMode,
+  type GuestIdentityField,
+  EvalixLogo,
 } from '@kits-eos/shared';
+import { GuestValidationConfigPanel } from '../../components/assessments/GuestValidationConfigPanel';
+import { DateTimePicker } from '../../components/ui/DateTimePicker';
 
 export function AssessmentCreate() {
   const navigate = useNavigate();
@@ -31,6 +38,7 @@ export function AssessmentCreate() {
 
   // Form State with sensible defaults
   const [title, setTitle] = useState('');
+  const [conductedBy, setConductedBy] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState(
     '1. Ensure you have a stable internet connection before beginning.\n' +
@@ -46,9 +54,13 @@ export function AssessmentCreate() {
   const [randomizeOptions, setRandomizeOptions] = useState(false);
 
   // Audience Eligibility (Part A1)
-  const [eligibleYear, setEligibleYear] = useState<AcademicYear>('1st Year');
+  const [accessMode, setAccessMode] = useState<'AUTHENTICATED' | 'GUEST'>('AUTHENTICATED');
+  const [guestValidationMode, setGuestValidationMode] = useState<GuestValidationMode>('OPEN_GUEST');
+  const [guestRequiredFields, setGuestRequiredFields] = useState<GuestIdentityField[]>(['full_name']);
+  const [eligibleYear, setEligibleYear] = useState<string>('1st Year');
   const [eligibleDepartment, setEligibleDepartment] = useState<string>(ALL_DEPARTMENTS_OPTION);
   const [eligibleSection, setEligibleSection] = useState<string>(ALL_SECTIONS_OPTION);
+  const [eligibleSections, setEligibleSections] = useState<string[]>([]);
 
   const [eventId, setEventId] = useState<string>('');
   const [subEventId, setSubEventId] = useState<string>('');
@@ -80,10 +92,10 @@ export function AssessmentCreate() {
     });
   }, []);
 
-  // Default start = now + 1 hour, end = now + 25 hours
+  // Default start = now + 1 hour, end = now + 25 hours (full UTC ISO strings so local DateTimePicker preserves timezone)
   const now = new Date();
-  const defaultStart = new Date(now.getTime() + 60 * 60 * 1000).toISOString().slice(0, 16);
-  const defaultEnd = new Date(now.getTime() + 25 * 60 * 60 * 1000).toISOString().slice(0, 16);
+  const defaultStart = new Date(now.getTime() + 60 * 60 * 1000).toISOString();
+  const defaultEnd = new Date(now.getTime() + 25 * 60 * 60 * 1000).toISOString();
 
   const [startTime, setStartTime] = useState(defaultStart);
   const [endTime, setEndTime] = useState(defaultEnd);
@@ -148,6 +160,12 @@ export function AssessmentCreate() {
       return;
     }
 
+    const sectionValidation = validateMandatorySectionSelection(eligibleSections, eligibleSection);
+    if (!sectionValidation.valid) {
+      setError(sectionValidation.error || 'Section eligibility selection is required.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const { data, error: err } = await assessmentService.createAssessment({
@@ -166,7 +184,15 @@ export function AssessmentCreate() {
         sub_event_id: subEventId || null,
         eligible_year: eligibleYear,
         eligible_department: eligibleDepartment,
-        eligible_section: eligibleSection,
+        eligible_section: sectionValidation.eligibleSectionLabel,
+        conducted_by: conductedBy.trim() || null,
+        access_mode: accessMode,
+        guest_validation_mode: guestValidationMode,
+        guest_required_fields: normalizeGuestRequiredFields(
+          guestRequiredFields,
+          guestValidationMode
+        ),
+        eligible_sections: sectionValidation.normalizedSections,
       });
 
       if (err) throw err;
@@ -207,10 +233,11 @@ export function AssessmentCreate() {
         >
           <ArrowLeft className="w-5 h-5" />
         </Link>
+        <EvalixLogo size="md" variant="emblem" shape="rounded" bordered className="shrink-0" />
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Create New Assessment</h1>
           <p className="text-xs text-gray-500">
-            Define exam schedule, instructions, and duration before authoring questions.
+            Define exam schedule, instructions, and duration on KITSA-EVALIX.
           </p>
         </div>
       </div>
@@ -237,6 +264,24 @@ export function AssessmentCreate() {
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
           />
+        </div>
+
+        {/* Conducted By / Organizing Authority */}
+        <div>
+          <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
+            <Building2 className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
+            Conducted By / Organizing Authority
+          </label>
+          <input
+            type="text"
+            placeholder="e.g. Department of AIML, Lead Club, Department of CSE"
+            value={conductedBy}
+            onChange={(e) => setConductedBy(e.target.value)}
+            className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+          />
+          <p className="mt-1 text-xs text-gray-400">
+            Identifies the department, club, or authority conducting this assessment in the public directory and exam details.
+          </p>
         </div>
 
         {/* Description */}
@@ -269,30 +314,23 @@ export function AssessmentCreate() {
         {/* Grid: Schedule & Duration */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-gray-100">
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
-              <Calendar className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
-              Opening Start Time <span className="text-kits-red">*</span>
-            </label>
-            <input
-              type="datetime-local"
+            <DateTimePicker
+              id="assessment_start_time"
+              label="Opening Start Time"
               required
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+              onChange={(iso) => setStartTime(iso)}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
-              <Calendar className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
-              Closing End Time <span className="text-kits-red">*</span>
-            </label>
-            <input
-              type="datetime-local"
+            <DateTimePicker
+              id="assessment_end_time"
+              label="Closing End Time"
               required
               value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+              onChange={(iso) => setEndTime(iso)}
+              minDate={startTime}
             />
           </div>
 
@@ -372,17 +410,20 @@ export function AssessmentCreate() {
               </label>
               <select
                 value={eligibleYear}
-                onChange={(e) => setEligibleYear(e.target.value as AcademicYear)}
+                onChange={(e) => setEligibleYear(e.target.value)}
                 required
                 className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition font-medium"
               >
+                <option value={ALL_YEARS_OPTION}>{ALL_YEARS_OPTION}</option>
                 {ACADEMIC_YEARS.map((yr) => (
                   <option key={yr} value={yr}>
                     {yr}
                   </option>
                 ))}
               </select>
-              <p className="text-[11px] text-gray-400 mt-1">Required for publication.</p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Select a specific year or {ALL_YEARS_OPTION} for unrestricted participation.
+              </p>
             </div>
 
             <div>
@@ -413,23 +454,146 @@ export function AssessmentCreate() {
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-2">
-                Target Section
+                Target Section(s)
               </label>
-              <select
-                value={eligibleSection}
-                onChange={(e) => setEligibleSection(e.target.value)}
-                className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
-              >
-                <option value={ALL_SECTIONS_OPTION}>{ALL_SECTIONS_OPTION}</option>
-                {getSectionsForDepartment(eligibleDepartment).map((sec) => (
-                  <option key={sec} value={sec}>
-                    Section {sec}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-gray-400 mt-1">Defaults to all sections.</p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEligibleSection(ALL_SECTIONS_OPTION);
+                    setEligibleSections([]);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
+                    eligibleSection === ALL_SECTIONS_OPTION && eligibleSections.length === 0
+                      ? 'bg-[#003366] text-white border-[#003366]'
+                      : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  All Sections
+                </button>
+                {getSectionsForDepartment(eligibleDepartment)
+                  .filter((sec) => sec !== ALL_SECTIONS_OPTION)
+                  .map((sec) => {
+                  const isSelected = eligibleSections.includes(sec) || (eligibleSection === sec && eligibleSections.length === 0);
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => {
+                        let next: string[];
+                        if (eligibleSections.includes(sec)) {
+                          next = eligibleSections.filter((s) => s !== sec);
+                        } else {
+                          next = [...eligibleSections, sec];
+                        }
+                        setEligibleSections(next);
+                        if (next.length === 1) {
+                          setEligibleSection(next[0]);
+                        } else if (next.length === 0) {
+                          setEligibleSection('');
+                        } else {
+                          setEligibleSection(next.join(', '));
+                        }
+                      }}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
+                        isSelected
+                          ? 'bg-[#C8102E] text-white border-[#C8102E]'
+                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      {sec}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className={`text-[11px] mt-1 ${!eligibleSection && eligibleSections.length === 0 ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
+                {eligibleSections.length > 0
+                  ? `Restricted to Section(s): ${eligibleSections.join(', ')}`
+                  : eligibleSection === ALL_SECTIONS_OPTION
+                    ? 'Open to all sections within the selected department and academic year.'
+                    : 'Required: Select "All Sections" or at least one target section above.'}
+              </p>
             </div>
           </div>
+        </div>
+
+        {/* Assessment Access Mode (Authenticated vs Guest) */}
+        <div className="pt-4 border-t border-gray-100 space-y-4">
+          <div className="flex items-center space-x-2 text-xs font-bold text-gray-700 uppercase tracking-wider">
+            <GraduationCap className="w-4 h-4 text-kits-red" />
+            <span>Assessment Access Mode & Identity Security</span>
+          </div>
+          <p className="text-xs text-gray-500">
+            Choose whether candidates sign in with institutional student accounts or participate without accounts in Guest / Public mode.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label
+              className={`p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between space-y-2 ${
+                accessMode === 'AUTHENTICATED'
+                  ? 'border-[#003366] bg-blue-50/50 shadow-xs'
+                  : 'border-gray-200 hover:border-gray-300 bg-white'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sm text-gray-900">Authenticated Mode</span>
+                <input
+                  type="radio"
+                  name="accessMode"
+                  value="AUTHENTICATED"
+                  checked={accessMode === 'AUTHENTICATED'}
+                  onChange={() => setAccessMode('AUTHENTICATED')}
+                  className="h-4 w-4 text-[#003366] border-gray-300 focus:ring-[#003366]"
+                />
+              </div>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Candidates must sign in with their existing institutional student accounts. Profiles and department/year eligibility are verified server-side.
+              </p>
+              <span className="text-[11px] font-semibold text-[#003366]">
+                Best for internal curricular examinations & enrolled cohorts
+              </span>
+            </label>
+
+            <label
+              className={`p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between space-y-2 ${
+                accessMode === 'GUEST'
+                  ? 'border-[#C8102E] bg-red-50/40 shadow-xs'
+                  : 'border-gray-200 hover:border-gray-300 bg-white'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sm text-gray-900">Guest / Public Mode</span>
+                <input
+                  type="radio"
+                  name="accessMode"
+                  value="GUEST"
+                  checked={accessMode === 'GUEST'}
+                  onChange={() => setAccessMode('GUEST')}
+                  className="h-4 w-4 text-[#C8102E] border-gray-300 focus:ring-[#C8102E]"
+                />
+              </div>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                No student accounts, registration, or logins required. Supports completely open public participation or optional institutional roster validation.
+              </p>
+              <span className="text-[11px] font-semibold text-[#C8102E]">
+                Best for public events, campus-wide drives, hackathons, & open quizzes
+              </span>
+            </label>
+          </div>
+
+          {accessMode === 'GUEST' && (
+            <GuestValidationConfigPanel
+              guestValidationMode={guestValidationMode}
+              onChangeGuestValidationMode={setGuestValidationMode}
+              guestRequiredFields={guestRequiredFields}
+              onChangeGuestRequiredFields={setGuestRequiredFields}
+              eligibleYear={eligibleYear}
+              eligibleDepartment={eligibleDepartment}
+              eligibleSection={eligibleSection}
+              eligibleSections={eligibleSections}
+              radioGroupName="createGuestValidationMode"
+            />
+          )}
         </div>
 
         {/* Event & Sub-Event Linkage (Item 2) */}
@@ -630,7 +794,7 @@ export function AssessmentCreate() {
             <div>
               <span className="text-sm font-bold text-gray-800 flex items-center">
                 <Trophy className="w-4 h-4 text-purple-600 mr-1.5" />
-                Include Scores in KITS-EOS Global Assessment Leaderboard
+                Include Scores in KITSA-EVALIX Global Assessment Leaderboard
               </span>
               <p className="text-xs text-gray-500 mt-0.5">
                 When enabled, completed candidate scores for this exam will be aggregated into the campus-wide global assessment rankings.

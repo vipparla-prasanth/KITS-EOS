@@ -115,7 +115,11 @@ serve(async (req: Request) => {
       end_time = null,
       venue = null,
       participation_type,
+      min_team_size,
       max_team_size,
+      college_restriction_mode = 'OPEN',
+      allowed_colleges = null,
+      allow_team_bulk_checkin = false,
       fee_amount_solo = 0,
       fee_amount_team = 0,
       is_free = false,
@@ -145,9 +149,29 @@ serve(async (req: Request) => {
     }
     
     const validatedMaxTeamSize = participation_type === 'SOLO' ? 1 : Number(max_team_size) || 1;
-    if (participation_type !== 'SOLO' && validatedMaxTeamSize < 2) {
-      throw new HttpError(400, 'VALIDATION_ERROR', 'max_team_size must be a number >= 2 for Team/Both');
+    const validatedMinTeamSize = participation_type === 'SOLO'
+      ? 1
+      : (min_team_size !== undefined && min_team_size !== null ? Number(min_team_size) : 2);
+
+    if (participation_type !== 'SOLO') {
+      if (!Number.isInteger(validatedMaxTeamSize) || validatedMaxTeamSize < 2) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'max_team_size must be a number >= 2 for Team/Both');
+      }
+      if (!Number.isInteger(validatedMinTeamSize) || validatedMinTeamSize < 2) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'min_team_size must be a number >= 2 for Team/Both');
+      }
+      if (validatedMinTeamSize > validatedMaxTeamSize) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'min_team_size cannot exceed max_team_size');
+      }
     }
+
+    const allowedRestrictionModes = ['OPEN', 'HOME_ONLY', 'CUSTOM'];
+    const validatedRestrictionMode = allowedRestrictionModes.includes(college_restriction_mode)
+      ? college_restriction_mode
+      : 'OPEN';
+    const validatedAllowedColleges = validatedRestrictionMode === 'CUSTOM' && Array.isArray(allowed_colleges)
+      ? allowed_colleges.map((c: any) => String(c || '').trim()).filter(Boolean)
+      : null;
     
     // Dates validation
     if (start_time && end_time) {
@@ -212,7 +236,11 @@ serve(async (req: Request) => {
         end_time,
         venue: venue ? venue.trim() : null,
         participation_type,
+        min_team_size: validatedMinTeamSize,
         max_team_size: validatedMaxTeamSize,
+        college_restriction_mode: validatedRestrictionMode,
+        allowed_colleges: validatedAllowedColleges,
+        allow_team_bulk_checkin: Boolean(allow_team_bulk_checkin),
         fee_amount_solo: is_free ? 0 : (Number(fee_amount_solo) || 0),
         fee_amount_team: is_free ? 0 : (Number(fee_amount_team) || 0),
         is_free: Boolean(is_free),

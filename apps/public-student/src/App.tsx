@@ -1,49 +1,52 @@
-import { useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useRef, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { StudentLayout } from './components/layout/StudentLayout';
+import { safeLazy } from './utils/safeLazy';
 import {
   initScrollRestoration,
   applyNavigationScrollPolicy,
   saveScrollPosition,
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/scrollRestoration';
 
-// Route-level code-split pages
+// Route-level code-split pages with resilient safeLazy loading
 import { Home } from './pages/Home';
-const ResetPassword = lazy(() => import('./pages/ResetPassword').then(m => ({ default: m.ResetPassword })));
-const AboutKeos = lazy(() => import('./pages/AboutKeos').then(m => ({ default: m.AboutKeos })));
-const Vision = lazy(() => import('./pages/Vision').then(m => ({ default: m.Vision })));
-const ContactCoordinators = lazy(() => import('./pages/ContactCoordinators').then(m => ({ default: m.ContactCoordinators })));
-const TechSupport = lazy(() => import('./pages/TechSupport').then(m => ({ default: m.TechSupport })));
-const TermsAndConditions = lazy(() => import('./pages/TermsAndConditions').then(m => ({ default: m.TermsAndConditions })));
-const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy').then(m => ({ default: m.PrivacyPolicy })));
-const PublicCertificateVerification = lazy(() => import('./pages/PublicCertificateVerification').then(m => ({ default: m.PublicCertificateVerification })));
-const NotFound = lazy(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
-const EventsList = lazy(() => import('./pages/EventsList').then(m => ({ default: m.EventsList })));
-const EventDetails = lazy(() => import('./pages/EventDetails').then(m => ({ default: m.EventDetails })));
-const CategoryDetails = lazy(() => import('./pages/CategoryDetails').then(m => ({ default: m.CategoryDetails })));
-const SubEventDetails = lazy(() => import('./pages/SubEventDetails').then(m => ({ default: m.SubEventDetails })));
-const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword').then(m => ({ default: m.ForgotPassword })));
-const CompleteProfile = lazy(() => import('./pages/CompleteProfile').then(m => ({ default: m.CompleteProfile })));
-const SubEventRegister = lazy(() => import('./pages/SubEventRegister').then(m => ({ default: m.SubEventRegister })));
-const MyRegistrations = lazy(() => import('./pages/MyRegistrations').then(m => ({ default: m.MyRegistrations })));
-const StudentDashboard = lazy(() => import('./pages/StudentDashboard').then(m => ({ default: m.StudentDashboard })));
-const StudentAttendance = lazy(() => import('./pages/StudentAttendance').then(m => ({ default: m.StudentAttendance })));
-const StudentCertificates = lazy(() => import('./pages/StudentCertificates').then(m => ({ default: m.StudentCertificates })));
-const StudentFeedback = lazy(() => import('./pages/StudentFeedback').then(m => ({ default: m.StudentFeedback })));
-const StudentComplaints = lazy(() => import('./pages/StudentComplaints').then(m => ({ default: m.StudentComplaints })));
-const StudentNotifications = lazy(() => import('./pages/StudentNotifications').then(m => ({ default: m.StudentNotifications })));
-const Profile = lazy(() => import('./pages/Profile').then(m => ({ default: m.Profile })));
-const StallsDirectory = lazy(() => import('./pages/Stalls').then(m => ({ default: m.StallsDirectory })));
+const ResetPassword = safeLazy(() => import('./pages/ResetPassword'), 'ResetPassword');
+const AboutKeos = safeLazy(() => import('./pages/AboutKeos'), 'AboutKeos');
+const Vision = safeLazy(() => import('./pages/Vision'), 'Vision');
+const ContactCoordinators = safeLazy(() => import('./pages/ContactCoordinators'), 'ContactCoordinators');
+const TechSupport = safeLazy(() => import('./pages/TechSupport'), 'TechSupport');
+const TermsAndConditions = safeLazy(() => import('./pages/TermsAndConditions'), 'TermsAndConditions');
+const PrivacyPolicy = safeLazy(() => import('./pages/PrivacyPolicy'), 'PrivacyPolicy');
+const PublicCertificateVerification = safeLazy(() => import('./pages/PublicCertificateVerification'), 'PublicCertificateVerification');
+const NotFound = safeLazy(() => import('./pages/NotFound'), 'NotFound');
+const EventsList = safeLazy(() => import('./pages/EventsList'), 'EventsList');
+const EventDetails = safeLazy(() => import('./pages/EventDetails'), 'EventDetails');
+const CategoryDetails = safeLazy(() => import('./pages/CategoryDetails'), 'CategoryDetails');
+const SubEventDetails = safeLazy(() => import('./pages/SubEventDetails'), 'SubEventDetails');
+const Login = safeLazy(() => import('./pages/Login'), 'Login');
+const ForgotPassword = safeLazy(() => import('./pages/ForgotPassword'), 'ForgotPassword');
+const CompleteProfile = safeLazy(() => import('./pages/CompleteProfile'), 'CompleteProfile');
+const SubEventRegister = safeLazy(() => import('./pages/SubEventRegister'), 'SubEventRegister');
+const MyRegistrations = safeLazy(() => import('./pages/MyRegistrations'), 'MyRegistrations');
+const StudentDashboard = safeLazy(() => import('./pages/StudentDashboard'), 'StudentDashboard');
+const StudentAttendance = safeLazy(() => import('./pages/StudentAttendance'), 'StudentAttendance');
+const StudentCertificates = safeLazy(() => import('./pages/StudentCertificates'), 'StudentCertificates');
+const StudentFeedback = safeLazy(() => import('./pages/StudentFeedback'), 'StudentFeedback');
+const StudentComplaints = safeLazy(() => import('./pages/StudentComplaints'), 'StudentComplaints');
+const StudentNotifications = safeLazy(() => import('./pages/StudentNotifications'), 'StudentNotifications');
+const Profile = safeLazy(() => import('./pages/Profile'), 'Profile');
+const StallsDirectory = safeLazy(() => import('./pages/Stalls'), 'StallsDirectory');
+const StudentGalleryList = safeLazy(() => import('./pages/Gallery/StudentGalleryList'), 'StudentGalleryList');
+const StudentGalleryView = safeLazy(() => import('./pages/Gallery/StudentGalleryView'), 'StudentGalleryView');
 
 // Assessments System
-const AssessmentsDirectory = lazy(() => import('./pages/Assessments/AssessmentsDirectory').then(m => ({ default: m.AssessmentsDirectory })));
-const AssessmentPreExam = lazy(() => import('./pages/Assessments/AssessmentPreExam').then(m => ({ default: m.AssessmentPreExam })));
-const AssessmentAttempt = lazy(() => import('./pages/Assessments/AssessmentAttempt').then(m => ({ default: m.AssessmentAttempt })));
-const AssessmentResult = lazy(() => import('./pages/Assessments/AssessmentResult').then(m => ({ default: m.AssessmentResult })));
-const GlobalLeaderboard = lazy(() => import('./pages/Assessments/GlobalLeaderboard').then(m => ({ default: m.GlobalLeaderboard })));
+const AssessmentsDirectory = safeLazy(() => import('./pages/Assessments/AssessmentsDirectory'), 'AssessmentsDirectory');
+const AssessmentPreExam = safeLazy(() => import('./pages/Assessments/AssessmentPreExam'), 'AssessmentPreExam');
+const AssessmentAttempt = safeLazy(() => import('./pages/Assessments/AssessmentAttempt'), 'AssessmentAttempt');
+const AssessmentResult = safeLazy(() => import('./pages/Assessments/AssessmentResult'), 'AssessmentResult');
+const GlobalLeaderboard = safeLazy(() => import('./pages/Assessments/GlobalLeaderboard'), 'GlobalLeaderboard');
 
 import { StudentPageLoadingFallback } from './components/ui/StudentPageLoadingFallback';
 
@@ -85,49 +88,11 @@ function ScrollManager() {
   return null;
 }
 
-function IdleRoutePrefetcher() {
-  const location = useLocation();
-
-  useEffect(() => {
-    // Only trigger conservative idle prefetch on the root homepage '/'
-    if (location.pathname !== '/') return;
-
-    let handle: any = null;
-    const prefetchPrimaryRoutes = () => {
-      try {
-        import('./pages/EventsList').catch(() => {});
-        import('./pages/Login').catch(() => {});
-      } catch {
-        // non-blocking
-      }
-    };
-
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      handle = (window as any).requestIdleCallback(prefetchPrimaryRoutes, { timeout: 3500 });
-    } else {
-      handle = setTimeout(prefetchPrimaryRoutes, 2500);
-    }
-
-    return () => {
-      if (typeof window !== 'undefined') {
-        if ('cancelIdleCallback' in window && typeof handle === 'number') {
-          (window as any).cancelIdleCallback(handle);
-        } else {
-          clearTimeout(handle);
-        }
-      }
-    };
-  }, [location.pathname]);
-
-  return null;
-}
-
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <ScrollManager />
-        <IdleRoutePrefetcher />
         <Suspense fallback={<StudentPageLoadingFallback />}>
           <Routes>
             {/* Public & Student Shared Institutional Shell */}
@@ -138,6 +103,8 @@ export default function App() {
               <Route path="/vision" element={<Vision />} />
               <Route path="/contact-coordinators" element={<ContactCoordinators />} />
               <Route path="/tech-support" element={<TechSupport />} />
+              <Route path="/team" element={<TechSupport />} />
+              <Route path="/meet-the-team" element={<TechSupport />} />
               <Route path="/terms" element={<TermsAndConditions />} />
               <Route path="/privacy" element={<PrivacyPolicy />} />
               <Route path="/cookies" element={<PrivacyPolicy />} />
@@ -145,6 +112,8 @@ export default function App() {
 
               {/* 2. Public Event Hierarchy & Stalls */}
               <Route path="/events" element={<EventsList />} />
+              <Route path="/gallery" element={<StudentGalleryList />} />
+              <Route path="/gallery/:galleryId" element={<StudentGalleryView />} />
               <Route path="/stalls" element={<StallsDirectory />} />
               <Route path="/events/:eventId" element={<EventDetails />} />
               <Route path="/events/:eventId/categories/:categoryId" element={<CategoryDetails />} />
@@ -157,9 +126,12 @@ export default function App() {
               <Route path="/verify-certificate" element={<PublicCertificateVerification />} />
               <Route path="/verify-certificate/:certId" element={<PublicCertificateVerification />} />
 
-              {/* 3b. Public Assessment Discovery & Leaderboards */}
+              {/* 3b. Assessment Platform Operations (Guest & Authenticated) */}
               <Route path="/assessments" element={<AssessmentsDirectory />} />
               <Route path="/assessments/leaderboard" element={<GlobalLeaderboard />} />
+              <Route path="/assessments/:assessmentId" element={<AssessmentPreExam />} />
+              <Route path="/assessments/:assessmentId/attempt" element={<AssessmentAttempt />} />
+              <Route path="/assessments/:assessmentId/result" element={<AssessmentResult />} />
 
               {/* 4. Student Authentication & Onboarding */}
               <Route path="/login" element={<Login />} />
@@ -184,11 +156,6 @@ export default function App() {
                 <Route path="/complaints" element={<StudentComplaints />} />
                 <Route path="/notifications" element={<StudentNotifications />} />
                 <Route path="/profile" element={<Profile />} />
-
-                {/* Assessments Candidate Operations */}
-                <Route path="/assessments/:assessmentId" element={<AssessmentPreExam />} />
-                <Route path="/assessments/:assessmentId/attempt" element={<AssessmentAttempt />} />
-                <Route path="/assessments/:assessmentId/result" element={<AssessmentResult />} />
               </Route>
 
               {/* 404 Not Found Handling */}

@@ -54,14 +54,11 @@ export function EventBannerImage({
     <div 
       className={`relative overflow-hidden bg-slate-950 flex items-center justify-center select-none ${className}`}
     >
-      {/* Ambient backdrop matching banner colors to softly fill any letterbox empty space */}
-      <img
-        src={sources.fallbackSrc}
-        alt=""
+      {/* Ambient gradient backdrop to softly fill letterbox space without duplicate image download */}
+      <div
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-30 pointer-events-none select-none transition-opacity duration-500"
+        className="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-kits-blue/30 pointer-events-none select-none"
       />
-      <div className="absolute inset-0 bg-slate-950/40 pointer-events-none" />
 
       {/* Loading Skeleton Placeholder */}
       {isLoading && (

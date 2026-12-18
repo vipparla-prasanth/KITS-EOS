@@ -1,6 +1,6 @@
 {
   "name": "@kits-eos/shared",
-  "version": "1.0.0",
+  "version": "5.8.0",
   "private": true,
   "main": "src/index.ts",
   "sideEffects": false,

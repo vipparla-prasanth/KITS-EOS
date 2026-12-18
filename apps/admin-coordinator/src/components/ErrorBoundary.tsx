@@ -50,11 +50,13 @@ export class ErrorBoundary extends Component<Props, State> {
   private handleReset = () => {
     this.setState({ hasError: false, error: null });
     if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('kits_admin_chunk_error_ts');
       const isChunkError = Boolean(
         this.state.error?.message && (
           this.state.error.message.includes('Failed to fetch dynamically imported module') ||
           this.state.error.message.includes('error loading dynamically imported module') ||
-          this.state.error.message.includes('Importing a module script failed')
+          this.state.error.message.includes('Importing a module script failed') ||
+          this.state.error.message.includes('504')
         )
       );
       if (isChunkError) {
@@ -75,9 +77,12 @@ export class ErrorBoundary extends Component<Props, State> {
         this.state.error?.message && (
           this.state.error.message.includes('Failed to fetch dynamically imported module') ||
           this.state.error.message.includes('error loading dynamically imported module') ||
-          this.state.error.message.includes('Importing a module script failed')
+          this.state.error.message.includes('Importing a module script failed') ||
+          this.state.error.message.includes('504')
         )
       );
+
+      const isDev = Boolean(import.meta.env.DEV);
 
       return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center px-4 py-12">
@@ -88,11 +93,13 @@ export class ErrorBoundary extends Component<Props, State> {
               </svg>
             </div>
             <h1 className="text-xl font-black text-gray-900 mb-2">
-              {isChunkError ? 'Application Update Available' : 'Portal Display Error'}
+              {isChunkError ? (isDev ? 'Development Component Load Error' : 'Application Update Available') : 'Portal Display Error'}
             </h1>
             <p className="text-xs text-gray-600 mb-4 leading-relaxed">
               {isChunkError
-                ? 'A new version of KITS-EOS has been published. Please reload to load the latest institutional version.'
+                ? (isDev
+                    ? 'A dynamically imported component encountered a Vite development server timeout or HMR connection failure. Click below to retry.'
+                    : 'A new version of KITS-EOS has been published. Please reload to load the latest institutional version.')
                 : 'The application encountered an unexpected display or navigation issue.'}
             </p>
             {this.state.error && (
@@ -104,7 +111,7 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={this.handleReset}
               className="w-full inline-flex justify-center items-center px-4 py-2.5 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-xl transition shadow-sm cursor-pointer"
             >
-              {isChunkError ? 'Reload & Update Portal' : 'Return to Institutional Login'}
+              {isChunkError ? (isDev ? 'Retry & Reload Component' : 'Reload & Update Portal') : 'Return to Institutional Login'}
             </button>
           </div>
         </div>

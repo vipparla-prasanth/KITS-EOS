@@ -2,21 +2,19 @@
  * Assessment Result & Detailed Answer Review PDF Generation Engine
  * 
  * Generates an institutional, publication-grade multi-page PDF transcript
- * for KITS-AKSHAR-EOS examination results, providing a complete
+ * for KITSA | Evalix examination results, providing a complete
  * question-by-question performance review:
  *  - Official KITS Akshar Institute of Technology branding & logo
  *  - Candidate & Examination Executive Summary
+ *  - Clear question-type classification (DESCRIPTIVE, MCQ, TRUE/FALSE)
+ *  - Three distinct sections for descriptive questions:
+ *      * Candidate's Submitted Answer (monospace formatting)
+ *      * Evaluation Result (awarded marks & status)
+ *      * Model Answer / Academic Explanation
  *  - Clean typography without stray Unicode glyphs or brackets
- *  - Every question in authoritative candidate sequence
- *  - High-contrast, grayscale-friendly candidate choices
- *  - Standardized answer badges:
- *      * "Your Choice (Correct)"
- *      * "Your Choice (Incorrect)" with visible strike-through
- *      * "Correct Answer"
- *  - Dynamic option layout: side-by-side for short text, stacked for multi-line/code
- *  - Safe text wrapping that handles unbroken strings & URLs without overflow
- *  - Points awarded per question vs maximum possible points
- *  - Question bank explanations & academic feedback
+ *  - Standardized answer badges for MCQs and True/False
+ *  - Respectful outcome messaging for passing and non-passing candidates
+ *  - High-contrast, grayscale-friendly option choices
  *  - Intelligent page-breaking, multi-page running headers, and pagination
  */
 
@@ -29,8 +27,10 @@ export interface AssessmentAnswerReviewPdfOptions extends AssessmentResultRender
   answers?: AssessmentAttemptAnswer[];
   solutionsMap?: Record<string, {
     correct_option_id?: string | null;
+    correct_option_ids?: string[] | null;
     correct_boolean?: boolean | null;
     explanation?: string | null;
+    model_answer?: string | null;
   }>;
   isClosed?: boolean;
 }
@@ -171,17 +171,17 @@ export async function generateDetailedAssessmentResultPdf(
   pdf.setTextColor(0, 40, 85); // KITS Navy #002855
   pdf.text('KITS AKSHAR INSTITUTE OF TECHNOLOGY', headerTextX, currentY + 4.5);
 
-  // Subtitle (Bold, KITS Red)
+  // Document Title (Bold, KITS Red)
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(8.5);
+  pdf.setFontSize(9.5);
   pdf.setTextColor(200, 16, 46); // KITS Red #C8102E
-  pdf.text('KITS-AKSHAR-EOS • OFFICIAL CANDIDATE ASSESSMENT ANSWER REVIEW', headerTextX, currentY + 9.5);
+  pdf.text('OFFICIAL CANDIDATE ASSESSMENT REPORT', headerTextX, currentY + 9.5);
 
   // Accreditation & Sub-heading
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('Department of Technical Examinations • Question-by-Question Verified Result Transcript', headerTextX, currentY + 14);
+  pdf.text('KITSA | Evalix • Department of Technical Examinations • Official Examination Performance Transcript', headerTextX, currentY + 14);
 
   currentY += 20;
 
@@ -199,7 +199,7 @@ export async function generateDetailedAssessmentResultPdf(
   // ============================================================================
   // 2. CANDIDATE & ASSESSMENT SUMMARY CARD
   // ============================================================================
-  const summaryBoxHeight = 44;
+  const summaryBoxHeight = 50;
   pdf.setFillColor(248, 250, 252); // #F8FAFC
   pdf.setDrawColor(203, 213, 225); // #CBD5E1
   pdf.setLineWidth(0.4);
@@ -214,7 +214,7 @@ export async function generateDetailedAssessmentResultPdf(
   pdf.setFontSize(7.5);
   pdf.setTextColor(255, 255, 255);
   pdf.text('EXAMINATION & CANDIDATE PERFORMANCE SUMMARY', leftMargin + 4, currentY + 4.8);
-  pdf.text(`REF ID: ${options.resultReferenceId || 'KITS-EXAM'}`, leftMargin + contentWidth - 4, currentY + 4.8, { align: 'right' });
+  pdf.text(`REF ID: ${options.resultReferenceId || 'KITSA-EVALIX'}`, leftMargin + contentWidth - 4, currentY + 4.8, { align: 'right' });
 
   const cardContentY = currentY + 11.5;
   const col1X = leftMargin + 4;
@@ -242,15 +242,24 @@ export async function generateDetailedAssessmentResultPdf(
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7.5);
   pdf.setTextColor(71, 85, 105);
-  pdf.text('Institution:', col1X, cardContentY + 10);
+  pdf.text('Department:', col1X, cardContentY + 10);
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(51, 65, 85);
-  const collegeText = options.department
-    ? `${options.department} • ${options.college || 'KITS Akshar'}`
-    : (options.college || 'KITS Akshar Institute of Technology');
+  const deptText = options.department || 'General Technical Studies';
+  const splitDept = safeWrapText(pdf, deptText, (contentWidth / 2) - 28);
+  pdf.text(splitDept[0] || deptText, col1X + 26, cardContentY + 10);
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(71, 85, 105);
+  pdf.text('Institution:', col1X, cardContentY + 15);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(51, 65, 85);
+  const collegeText = options.college || 'KITS Akshar Institute of Technology';
   const splitCollege = safeWrapText(pdf, collegeText, (contentWidth / 2) - 28);
-  pdf.text(splitCollege[0] || collegeText, col1X + 26, cardContentY + 10);
+  pdf.text(splitCollege[0] || collegeText, col1X + 26, cardContentY + 15);
 
   // Right Column: Assessment Info
   pdf.setFont('helvetica', 'bold');
@@ -261,7 +270,7 @@ export async function generateDetailedAssessmentResultPdf(
   pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
   const splitTitle = safeWrapText(pdf, options.assessmentTitle, (contentWidth / 2) - 26);
-  pdf.text(splitTitle[0] || options.assessmentTitle, col2X + 22, cardContentY);
+  pdf.text(splitTitle[0] || options.assessmentTitle, col2X + 26, cardContentY);
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7.5);
@@ -270,29 +279,41 @@ export async function generateDetailedAssessmentResultPdf(
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(51, 65, 85);
-  pdf.text(options.completionDate || new Date().toLocaleDateString('en-IN'), col2X + 22, cardContentY + 5);
+  pdf.text(options.completionDate || new Date().toLocaleDateString('en-IN'), col2X + 26, cardContentY + 5);
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7.5);
   pdf.setTextColor(71, 85, 105);
-  pdf.text('Final Result:', col2X, cardContentY + 10);
+  pdf.text('Competition Rank:', col2X, cardContentY + 10);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8);
+  pdf.setTextColor(0, 40, 85);
+  const rankText = (options.rank !== undefined && options.rank !== null && String(options.rank).trim() !== '')
+    ? `Rank ${options.rank}`
+    : '—';
+  pdf.text(rankText, col2X + 26, cardContentY + 10);
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(71, 85, 105);
+  pdf.text('Final Result:', col2X, cardContentY + 15);
 
   const isPass = options.isPassed;
   if (isPass) {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.setTextColor(22, 101, 52); // Dark Green
-    pdf.text(`PASSED (${options.percentage.toFixed(1)}%) • Passing Mark: ${options.passingPercentage}%`, col2X + 22, cardContentY + 10);
+    pdf.text(`PASSED (${options.percentage.toFixed(1)}%) • Passing Mark: ${options.passingPercentage}%`, col2X + 26, cardContentY + 15);
   } else {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.setTextColor(185, 28, 28); // Dark Red
-    pdf.text(`DID NOT PASS (${options.percentage.toFixed(1)}%) • Passing Mark: ${options.passingPercentage}%`, col2X + 22, cardContentY + 10);
+    pdf.text(`DID NOT PASS (${options.percentage.toFixed(1)}%) • Passing Mark: ${options.passingPercentage}%`, col2X + 26, cardContentY + 15);
   }
 
   // Summary Metrics Bar (5 KPIs across the bottom of the card)
   // Standard ASCII text only to guarantee zero WinAnsi encoding artifacts or stray apostrophes
-  const metricBarY = currentY + 28;
+  const metricBarY = currentY + 34;
   pdf.setDrawColor(226, 232, 240);
   pdf.setLineWidth(0.3);
   pdf.line(leftMargin + 2, metricBarY, leftMargin + contentWidth - 2, metricBarY);
@@ -331,7 +352,57 @@ export async function generateDetailedAssessmentResultPdf(
     }
   });
 
-  currentY += summaryBoxHeight + 6;
+  currentY += summaryBoxHeight + 5;
+
+  // ============================================================================
+  // 2.5. RESPECTFUL OUTCOME MESSAGING BANNER
+  // ============================================================================
+  const bannerHeight = 16.5;
+  checkPageBreak(bannerHeight + 4);
+
+  if (isPass) {
+    // CONGRATULATIONS – PASSING STANDARD ACHIEVED
+    pdf.setFillColor(240, 253, 244); // #F0FDF4 Soft Emerald/Green
+    pdf.setDrawColor(134, 239, 172); // #86EFAC Border Green
+    pdf.setLineWidth(0.4);
+    pdf.roundedRect(leftMargin, currentY, contentWidth, bannerHeight, 1.8, 1.8, 'FD');
+
+    // Title
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8);
+    pdf.setTextColor(20, 83, 45); // #14532D Dark Forest Green
+    pdf.text('CONGRATULATIONS – PASSING STANDARD ACHIEVED', leftMargin + 4, currentY + 5.2);
+
+    // Body
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(22, 101, 52); // #166534
+    const passMsg = 'Congratulations! You have successfully met the required passing standard in this assessment. Continue strengthening your technical knowledge and practical skills.';
+    const passLines = safeWrapText(pdf, passMsg, contentWidth - 8);
+    pdf.text(passLines, leftMargin + 4, currentY + 10);
+  } else {
+    // KEEP LEARNING. KEEP IMPROVING.
+    pdf.setFillColor(255, 251, 235); // #FFFBEB Soft Warm Amber
+    pdf.setDrawColor(253, 230, 138); // #FDE68A Border Warm Amber
+    pdf.setLineWidth(0.4);
+    pdf.roundedRect(leftMargin, currentY, contentWidth, bannerHeight, 1.8, 1.8, 'FD');
+
+    // Title
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8);
+    pdf.setTextColor(120, 53, 15); // #78350F Dark Warm Amber
+    pdf.text('KEEP LEARNING. KEEP IMPROVING.', leftMargin + 4, currentY + 5.2);
+
+    // Body
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(146, 64, 14); // #92400E
+    const failMsg = 'This assessment is an opportunity to identify areas where you can improve. Do not be discouraged by this result. Review the explanations, strengthen your fundamentals and continue practising. Consistent effort can lead to better results.';
+    const failLines = safeWrapText(pdf, failMsg, contentWidth - 8);
+    pdf.text(failLines, leftMargin + 4, currentY + 10);
+  }
+
+  currentY += bannerHeight + 5;
 
   // ============================================================================
   // 3. SECTION HEADER: QUESTION-BY-QUESTION REVIEW
@@ -383,6 +454,7 @@ export async function generateDetailedAssessmentResultPdf(
     const maxPoints = Number(q.points) || 0;
 
     const correctOptionId = isClosed ? solutionsMap[q.id]?.correct_option_id : null;
+    const correctOptionIds = isClosed ? solutionsMap[q.id]?.correct_option_ids : null;
     const correctBoolean = isClosed ? solutionsMap[q.id]?.correct_boolean : null;
     const explanation = (isClosed ? (solutionsMap[q.id]?.explanation || q.explanation) : null)?.trim();
 
@@ -395,8 +467,10 @@ export async function generateDetailedAssessmentResultPdf(
     // Check minimum required space before starting question:
     // Estimate total question block height (header + text + options + explanation)
     // If the question fits on a single page, break cleanly beforehand to prevent splitting options across pages.
-    const numOptions = q.question_type === 'TRUE_FALSE' ? 2 : (q.options?.length || 4);
-    const estimatedOptionsHeight = numOptions * 9.0;
+    const isDescriptive = q.question_type === 'DESCRIPTIVE';
+    const isTrueFalse = q.question_type === 'TRUE_FALSE';
+    const numOptions = isDescriptive ? 0 : (isTrueFalse ? 2 : (q.options?.length || 4));
+    const estimatedOptionsHeight = isDescriptive ? 36.0 : (numOptions * 9.0);
     const estimatedExpHeight = explanation ? 18.0 : 0;
     const totalQuestionBlockHeight = 8.5 + qTextHeight + estimatedOptionsHeight + estimatedExpHeight + 6;
 
@@ -414,30 +488,66 @@ export async function generateDetailedAssessmentResultPdf(
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
     pdf.setTextColor(0, 40, 85);
-    const qTypeLabel = q.question_type === 'TRUE_FALSE' ? 'TRUE / FALSE' : 'MCQ';
+    const qTypeLabel = isDescriptive
+      ? 'DESCRIPTIVE QUESTION'
+      : isTrueFalse
+      ? 'TRUE / FALSE QUESTION'
+      : q.answer_mode === 'MULTIPLE'
+      ? 'MULTIPLE CHOICE QUESTION (MULTIPLE ANSWERS)'
+      : 'MULTIPLE CHOICE QUESTION';
     pdf.text(`QUESTION ${qIdx + 1} OF ${questions.length} • ${qTypeLabel}`, leftMargin + 3, currentY + 4.2);
 
     // Right-aligned status and awarded marks (Standard characters without stray glyphs or brackets)
-    if (!isAnswered) {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
-      pdf.setTextColor(180, 83, 9); // Amber
-      pdf.text(`Unanswered • 0 / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
-    } else if (!isClosed) {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
-      pdf.setTextColor(71, 85, 105); // Neutral
-      pdf.text(`Recorded • ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
-    } else if (isCorrect) {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
-      pdf.setTextColor(22, 101, 52); // Green
-      pdf.text(`Correct • +${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+    if (isDescriptive) {
+      const evalStatus = candidateAns?.evaluation_status || (candidateAns ? 'EVALUATED' : 'PENDING');
+      const rawStudentText = candidateAns?.text_answer ?? (candidateAns as any)?.selected_answer_text ?? null;
+      const hasStudentAns = rawStudentText !== null && rawStudentText !== undefined &&
+        String(rawStudentText).trim() !== '' &&
+        String(rawStudentText).trim().toLowerCase() !== 'not answered';
+
+      if (!candidateAns || !hasStudentAns) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(180, 83, 9); // Amber
+        pdf.text(`No Answer Submitted • 0 / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      } else if (evalStatus === 'EVALUATED') {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        if (pointsAwarded > 0) {
+          pdf.setTextColor(22, 101, 52); // Green
+          pdf.text(`Evaluated • +${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+        } else {
+          pdf.setTextColor(185, 28, 28); // Red
+          pdf.text(`Evaluated • ${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+        }
+      } else {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(180, 83, 9); // Amber
+        pdf.text(`Pending Evaluation • 0 / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      }
     } else {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
-      pdf.setTextColor(185, 28, 28); // Red
-      pdf.text(`Incorrect • ${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      if (!isAnswered) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(180, 83, 9); // Amber
+        pdf.text(`Unanswered • 0 / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      } else if (!isClosed) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(71, 85, 105); // Neutral
+        pdf.text(`Recorded • ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      } else if (isCorrect) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(22, 101, 52); // Green
+        pdf.text(`Correct • +${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      } else {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7);
+        pdf.setTextColor(185, 28, 28); // Red
+        pdf.text(`Incorrect • ${pointsAwarded} / ${maxPoints} Marks`, leftMargin + contentWidth - 3, currentY + 4.2, { align: 'right' });
+      }
     }
 
     currentY += 8.5;
@@ -449,56 +559,203 @@ export async function generateDetailedAssessmentResultPdf(
     pdf.text(qLines, leftMargin + 3, currentY);
     currentY += qTextHeight + 2;
 
-    // 3. Options Rendering Function (MCQ and True/False Unified Engine)
-    interface RenderOptionItem {
-      id: string;
-      label: string;
-      text: string;
-      isSelected: boolean;
-      isCorrectKey: boolean;
-    }
+    if (isDescriptive) {
+      // ----------------------------------------------------------------------
+      // Three distinct visual sections for descriptive questions:
+      // A. Candidate's Submitted Answer
+      // ----------------------------------------------------------------------
+      const rawText = candidateAns?.text_answer ?? (candidateAns as any)?.selected_answer_text ?? null;
+      const hasAnswer = rawText !== null && rawText !== undefined &&
+        String(rawText).trim() !== '' &&
+        String(rawText).trim().toLowerCase() !== 'not answered';
 
-    const optionItems: RenderOptionItem[] = [];
+      checkPageBreak(16);
 
-    if (q.question_type === 'MCQ') {
-      const opts = q.options || [];
-      opts.forEach((opt, oIdx) => {
-        optionItems.push({
-          id: opt.id || `opt-${oIdx}`,
-          label: `${String.fromCharCode(65 + oIdx)}.`,
-          text: opt.option_text || '',
-          isSelected: candidateAns?.selected_option_id === opt.id,
-          isCorrectKey: isClosed && Boolean(correctOptionId && correctOptionId === opt.id),
-        });
-      });
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(0, 40, 85);
+      pdf.text("Candidate's Submitted Answer:", leftMargin + 3, currentY);
+      currentY += 4.0;
+
+      if (hasAnswer) {
+        pdf.setFont('courier', 'normal');
+        pdf.setFontSize(7.2);
+
+        const answerStr = String(rawText);
+        const codeLines = safeWrapText(pdf, answerStr, contentWidth - 10);
+        const lineHeight = 3.8;
+        const boxHeight = Math.max(8.5, codeLines.length * lineHeight + 5);
+
+        checkPageBreak(boxHeight + 2);
+
+        pdf.setFillColor(248, 250, 252); // #F8FAFC
+        pdf.setDrawColor(203, 213, 225); // #CBD5E1
+        pdf.setLineWidth(0.35);
+        pdf.roundedRect(leftMargin, currentY, contentWidth, boxHeight, 1.2, 1.2, 'FD');
+
+        pdf.setFont('courier', 'normal');
+        pdf.setFontSize(7.2);
+        pdf.setTextColor(15, 23, 42);
+        pdf.text(codeLines, leftMargin + 4, currentY + 4.2);
+
+        currentY += boxHeight + 3.0;
+      } else {
+        const emptyBoxHeight = 8;
+        checkPageBreak(emptyBoxHeight + 2);
+
+        pdf.setFillColor(248, 250, 252);
+        pdf.setDrawColor(226, 232, 240);
+        pdf.setLineWidth(0.3);
+        pdf.roundedRect(leftMargin, currentY, contentWidth, emptyBoxHeight, 1.2, 1.2, 'FD');
+
+        pdf.setFont('helvetica', 'italic');
+        pdf.setFontSize(7.2);
+        pdf.setTextColor(148, 163, 184); // Muted slate #94A3B8
+        pdf.text('No Answer Submitted', leftMargin + 4, currentY + 5.2);
+
+        currentY += emptyBoxHeight + 3.0;
+      }
+
+      // ----------------------------------------------------------------------
+      // B. Evaluation Result
+      // ----------------------------------------------------------------------
+      const evalStatus = candidateAns?.evaluation_status || (candidateAns ? 'EVALUATED' : 'PENDING');
+      const isEvaluated = evalStatus === 'EVALUATED';
+      const feedback = (candidateAns as any)?.feedback || (candidateAns as any)?.faculty_feedback || (candidateAns as any)?.remarks || null;
+
+      let evalBgColor: [number, number, number] = [255, 251, 235]; // Amber
+      let evalBorderColor: [number, number, number] = [253, 230, 138];
+      let evalTextColor: [number, number, number] = [146, 64, 14];
+
+      if (isEvaluated) {
+        if (pointsAwarded > 0) {
+          evalBgColor = [240, 253, 244]; // Soft Green
+          evalBorderColor = [134, 239, 172];
+          evalTextColor = [20, 83, 45];
+        } else {
+          evalBgColor = [254, 242, 242]; // Soft Red
+          evalBorderColor = [252, 165, 165];
+          evalTextColor = [153, 27, 27];
+        }
+      }
+
+      const evalBoxHeight = feedback ? 13 : 8;
+      checkPageBreak(evalBoxHeight + 2);
+
+      pdf.setFillColor(evalBgColor[0], evalBgColor[1], evalBgColor[2]);
+      pdf.setDrawColor(evalBorderColor[0], evalBorderColor[1], evalBorderColor[2]);
+      pdf.setLineWidth(0.35);
+      pdf.roundedRect(leftMargin, currentY, contentWidth, evalBoxHeight, 1.2, 1.2, 'FD');
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(evalTextColor[0], evalTextColor[1], evalTextColor[2]);
+      pdf.text(
+        `Evaluation Result: Status: ${evalStatus} • Marks Awarded: ${pointsAwarded} / ${maxPoints} Marks`,
+        leftMargin + 4,
+        currentY + 5.2
+      );
+
+      if (feedback) {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(6.8);
+        pdf.setTextColor(51, 65, 85);
+        pdf.text(`Faculty Remarks: ${feedback}`, leftMargin + 4, currentY + 9.8);
+      }
+
+      currentY += evalBoxHeight + 3.0;
+
+      // ----------------------------------------------------------------------
+      // C. Expected Answer / Academic Explanation
+      // ----------------------------------------------------------------------
+      const modelAnswer = (solutionsMap[q.id]?.explanation || q.explanation || (solutionsMap[q.id] as any)?.model_answer)?.trim();
+      if (modelAnswer && isClosed) {
+        checkPageBreak(20);
+
+        const isCode = modelAnswer.includes('\n') || modelAnswer.includes('#include') || modelAnswer.includes(';') || modelAnswer.includes('{');
+        pdf.setFont(isCode ? 'courier' : 'helvetica', 'normal');
+        pdf.setFontSize(7.2);
+
+        const expLines = safeWrapText(pdf, modelAnswer, contentWidth - 10);
+        const expBoxHeight = expLines.length * 3.8 + 8.5;
+
+        checkPageBreak(expBoxHeight + 2);
+
+        pdf.setFillColor(239, 246, 255); // Soft Blue #EFF6FF
+        pdf.setDrawColor(191, 219, 254); // Border #BFDBFE
+        pdf.setLineWidth(0.35);
+        pdf.roundedRect(leftMargin, currentY, contentWidth, expBoxHeight, 1.2, 1.2, 'FD');
+
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(7.5);
+        pdf.setTextColor(30, 58, 138); // #1E3A8A
+        pdf.text('Model Answer / Academic Explanation:', leftMargin + 4, currentY + 4.8);
+
+        pdf.setFont(isCode ? 'courier' : 'helvetica', 'normal');
+        pdf.setFontSize(7.2);
+        pdf.setTextColor(30, 41, 59);
+        pdf.text(expLines, leftMargin + 4, currentY + 9.2);
+
+        currentY += expBoxHeight + 3.0;
+      }
     } else {
-      // TRUE_FALSE Question Type
-      const tfChoices = [
-        { label: 'A.', text: 'True', val: true },
-        { label: 'B.', text: 'False', val: false },
-      ];
-      tfChoices.forEach((choice, cIdx) => {
-        const matchingOpt = q.options?.find(
-          (o) => o.option_text?.toLowerCase() === choice.text.toLowerCase()
-        ) || q.options?.[cIdx];
+      // 3. Options Rendering Function (MCQ and True/False Unified Engine)
+      interface RenderOptionItem {
+        id: string;
+        label: string;
+        text: string;
+        isSelected: boolean;
+        isCorrectKey: boolean;
+      }
 
-        const isSelected = candidateAns?.selected_boolean === choice.val ||
-          Boolean(matchingOpt && candidateAns?.selected_option_id === matchingOpt.id);
+      const optionItems: RenderOptionItem[] = [];
 
-        const isCorrectKey = isClosed && (
-          (correctBoolean !== null && correctBoolean !== undefined && correctBoolean === choice.val) ||
-          Boolean(matchingOpt && correctOptionId && correctOptionId === matchingOpt.id)
-        );
+      if (q.question_type === 'MCQ') {
+        const opts = q.options || [];
+        const candidateSelectedIds = candidateAns?.selected_option_ids && candidateAns.selected_option_ids.length > 0
+          ? candidateAns.selected_option_ids
+          : (candidateAns?.selected_option_id ? [candidateAns.selected_option_id] : []);
+        const targetCorrectIds = correctOptionIds && correctOptionIds.length > 0
+          ? correctOptionIds
+          : (correctOptionId ? [correctOptionId] : []);
 
-        optionItems.push({
-          id: matchingOpt?.id || `tf-${choice.val}`,
-          label: choice.label,
-          text: choice.text,
-          isSelected,
-          isCorrectKey,
+        opts.forEach((opt, oIdx) => {
+          optionItems.push({
+            id: opt.id || `opt-${oIdx}`,
+            label: `${String.fromCharCode(65 + oIdx)}.`,
+            text: opt.option_text || '',
+            isSelected: Boolean(opt.id && candidateSelectedIds.includes(opt.id)),
+            isCorrectKey: isClosed && Boolean(opt.id && targetCorrectIds.includes(opt.id)),
+          });
         });
-      });
-    }
+      } else if (q.question_type === 'TRUE_FALSE') {
+        // TRUE_FALSE Question Type
+        const tfChoices = [
+          { label: 'A.', text: 'True', val: true },
+          { label: 'B.', text: 'False', val: false },
+        ];
+        tfChoices.forEach((choice, cIdx) => {
+          const matchingOpt = q.options?.find(
+            (o) => o.option_text?.toLowerCase() === choice.text.toLowerCase()
+          ) || q.options?.[cIdx];
+
+          const isSelected = candidateAns?.selected_boolean === choice.val ||
+            Boolean(matchingOpt && candidateAns?.selected_option_id === matchingOpt.id);
+
+          const isCorrectKey = isClosed && (
+            (correctBoolean !== null && correctBoolean !== undefined && correctBoolean === choice.val) ||
+            Boolean(matchingOpt && correctOptionId && correctOptionId === matchingOpt.id)
+          );
+
+          optionItems.push({
+            id: matchingOpt?.id || `tf-${choice.val}`,
+            label: choice.label,
+            text: choice.text,
+            isSelected,
+            isCorrectKey,
+          });
+        });
+      }
 
     // Render each option with dynamic layout (side-by-side vs stacked badge row)
     optionItems.forEach((optItem) => {
@@ -698,6 +955,7 @@ export async function generateDetailedAssessmentResultPdf(
 
       currentY += expBoxHeight + 3;
     }
+  }
 
     // Subtle divider line between questions
     currentY += 1.5;
@@ -720,7 +978,7 @@ export async function generateDetailedAssessmentResultPdf(
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(7);
       pdf.setTextColor(0, 40, 85);
-      pdf.text('KITS AKSHAR INSTITUTE OF TECHNOLOGY • ASSESSMENT ANSWER REVIEW', leftMargin, 10.5);
+      pdf.text('KITS AKSHAR INSTITUTE OF TECHNOLOGY • OFFICIAL CANDIDATE ASSESSMENT REPORT', leftMargin, 10.5);
 
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(6.5);
@@ -728,7 +986,7 @@ export async function generateDetailedAssessmentResultPdf(
       const titleSnippet = options.assessmentTitle.length > 38
         ? `${options.assessmentTitle.slice(0, 38)}...`
         : options.assessmentTitle;
-      pdf.text(titleSnippet, leftMargin + contentWidth, 10.5, { align: 'right' });
+      pdf.text(`KITSA | Evalix • ${titleSnippet}`, leftMargin + contentWidth, 10.5, { align: 'right' });
 
       pdf.setDrawColor(203, 213, 225);
       pdf.setLineWidth(0.3);
@@ -744,7 +1002,7 @@ export async function generateDetailedAssessmentResultPdf(
     pdf.setFontSize(6.5);
     pdf.setTextColor(100, 116, 139);
     pdf.text(
-      `KITS-AKSHAR-EOS • Ref: ${options.resultReferenceId || 'KITS-EXAM'} • Candidate: ${options.studentName || 'Student'} (${options.rollNumber || 'N/A'})`,
+      `KITSA | Evalix • Ref: ${options.resultReferenceId || 'KITSA-EVALIX'} • Candidate: ${options.studentName || 'Student'} (${options.rollNumber || 'N/A'})`,
       leftMargin,
       pageHeight - 8
     );

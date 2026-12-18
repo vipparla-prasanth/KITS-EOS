@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { supabase, NotificationCenter } from '@kits-eos/shared';
+import { supabase } from '@kits-eos/shared/src/api/client';
+import { NotificationCenter } from '@kits-eos/shared/src/components/NotificationCenter';
 import { LogOut, User, ShieldCheck, Menu, GraduationCap } from 'lucide-react';
 import { LogoutConfirmationModal } from '../ui/LogoutConfirmationModal';
 import { LinkStudentProfileModal } from '../ui/LinkStudentProfileModal';
@@ -83,10 +84,18 @@ export function AdminHeader({ onToggleSidebar }: AdminHeaderProps) {
                 </button>
               )}
 
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-200/80 glass-element-subtle text-xs font-bold text-gray-800">
+              <Link
+                to="/admin/account"
+                title="My Account"
+                aria-label="My Account"
+                className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-200/80 glass-element-subtle hover:bg-blue-50/70 hover:border-kits-blue/30 text-xs font-bold text-gray-800 transition cursor-pointer"
+              >
                 <User className="w-3.5 h-3.5 text-kits-blue shrink-0" />
-                <span className="max-w-[220px] truncate">{user?.email || 'admin@kitsakshar.edu.in'}</span>
-              </div>
+                <span className="max-w-[200px] truncate">{user?.email || 'admin@kitsakshar.edu.in'}</span>
+                <span className="text-[10px] font-black uppercase tracking-wider text-kits-blue border-l border-gray-200 pl-2">
+                  My Account
+                </span>
+              </Link>
 
               <div className="h-4 w-px bg-gray-200"></div>
 
@@ -153,7 +162,7 @@ export function AdminHeader({ onToggleSidebar }: AdminHeaderProps) {
                 <button
                   type="button"
                   onClick={() => setIsLinkStudentModalOpen(true)}
-                  className="p-1.5 sm:p-2 rounded-xl text-kits-blue bg-blue-50/90 hover:bg-blue-100 border border-blue-200 transition min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center cursor-pointer shadow-2xs"
+                  className="p-1.5 sm:p-2 rounded-xl text-kits-blue bg-blue-50/90 hover:bg-blue-100 border border-blue-200 transition min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer shadow-2xs"
                   title="Link Student Profile"
                   aria-label="Link Student Profile"
                 >
@@ -163,17 +172,14 @@ export function AdminHeader({ onToggleSidebar }: AdminHeaderProps) {
 
               <NotificationCenter portal="ADMIN" onNavigate={navigate} />
 
-              {onToggleSidebar && (
-                <button
-                  type="button"
-                  onClick={onToggleSidebar}
-                  className="p-1.5 sm:p-2 rounded-xl text-kits-blue glass-element-subtle hover:bg-blue-50/80 transition min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center cursor-pointer"
-                  title="View Account & Menu"
-                  aria-label="Account details"
-                >
-                  <User className="w-4 h-4" />
-                </button>
-              )}
+              <Link
+                to="/admin/account"
+                className="p-1.5 sm:p-2 rounded-xl text-kits-blue glass-element-subtle hover:bg-blue-50/80 transition min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer"
+                title="My Account"
+                aria-label="My Account"
+              >
+                <User className="w-4 h-4" />
+              </Link>
             </div>
 
           </div>

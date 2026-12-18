@@ -39,6 +39,8 @@ export interface QuestionResponsesModalProps {
   initialTab?: 'CORRECT' | 'WRONG' | 'SKIPPED';
   coordinatorToken?: string;
   answersReleased?: boolean;
+  filterOptionId?: string;
+  filterOptionText?: string;
 }
 
 const ITEMS_PER_PAGE = 10;
@@ -55,9 +57,11 @@ export function QuestionResponsesModal({
   initialTab = 'CORRECT',
   coordinatorToken,
   answersReleased = true,
+  filterOptionId,
+  filterOptionText,
 }: QuestionResponsesModalProps) {
   const [activeTab, setActiveTab] = useState<'CORRECT' | 'WRONG' | 'SKIPPED'>(initialTab);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(filterOptionText || '');
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +71,11 @@ export function QuestionResponsesModal({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
-      setSearchQuery('');
+      setSearchQuery(filterOptionText || '');
       setCurrentPage(1);
       setError(null);
     }
-  }, [isOpen, initialTab, questionId]);
+  }, [isOpen, initialTab, questionId, filterOptionText]);
 
   // Fetch response details from authorized RPC
   useEffect(() => {
@@ -146,18 +150,41 @@ export function QuestionResponsesModal({
     setCurrentPage(1);
   };
 
-  // Filter current tab list
+  // Filter current tab list with deduplication
   const currentList: QuestionResponseDetailStudent[] = useMemo(() => {
     if (!details) return [];
-    if (activeTab === 'CORRECT') return details.correct_responses || [];
-    if (activeTab === 'WRONG') return details.wrong_responses || [];
-    return details.skipped_responses || [];
+    let rawList: QuestionResponseDetailStudent[] = [];
+    if (activeTab === 'CORRECT') rawList = details.correct_responses || [];
+    else if (activeTab === 'WRONG') rawList = details.wrong_responses || [];
+    else rawList = details.skipped_responses || [];
+
+    // Deduplicate candidates by unique attempt_id, student_id, or roll_number
+    const seen = new Set<string>();
+    const deduped: QuestionResponseDetailStudent[] = [];
+    for (const item of rawList) {
+      const key = item.attempt_id || item.student_id || item.roll_number;
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        deduped.push(item);
+      } else if (!key) {
+        deduped.push(item);
+      }
+    }
+    return deduped;
   }, [details, activeTab]);
 
   const filteredList = useMemo(() => {
+    let list = currentList;
+    if (filterOptionId) {
+      list = list.filter(
+        (s) =>
+          s.selected_option_id === filterOptionId ||
+          (s.selected_option_ids && s.selected_option_ids.includes(filterOptionId))
+      );
+    }
     const q = searchQuery.toLowerCase().trim();
-    if (!q) return currentList;
-    return currentList.filter(
+    if (!q) return list;
+    return list.filter(
       (s) =>
         s.student_name.toLowerCase().includes(q) ||
         s.roll_number.toLowerCase().includes(q) ||
@@ -165,7 +192,7 @@ export function QuestionResponsesModal({
         (s.college && s.college.toLowerCase().includes(q)) ||
         (s.selected_option_text && s.selected_option_text.toLowerCase().includes(q))
     );
-  }, [currentList, searchQuery]);
+  }, [currentList, searchQuery, filterOptionId]);
 
   // Pagination calculation
   const totalItems = filteredList.length;
@@ -178,16 +205,18 @@ export function QuestionResponsesModal({
   // Export CSV handler
   const handleExportCsv = () => {
     if (!details) return;
-    const tabName = activeTab === 'CORRECT' ? 'Correct' : activeTab === 'WRONG' ? 'Incorrect' : 'Skipped';
+    const tabName = activeTab === 'CORRECT' ? 'Correct' : activeTab === 'WRONG' ? 'Incorrect' : 'Unanswered';
     const rows = [
-      ['Student Name', 'Roll Number', 'College', 'Department', 'Selected Answer', 'Correct Answer', 'Marks Awarded'],
+      ['Student Name', 'Roll Number', 'College', 'Department', 'Attempt Status', 'Selected Answer', 'Correct Answer', 'Response Time (s)', 'Marks Awarded'],
       ...filteredList.map((s) => [
         `"${(s.student_name || '').replace(/"/g, '""')}"`,
         `"${(s.roll_number || '').replace(/"/g, '""')}"`,
         `"${(s.college || '').replace(/"/g, '""')}"`,
         `"${(s.department || '').replace(/"/g, '""')}"`,
-        `"${(s.selected_option_text || '').replace(/"/g, '""')}"`,
+        `"${(s.attempt_status || '').replace(/"/g, '""')}"`,
+        `"${(s.selected_option_text || (activeTab === 'SKIPPED' ? (s.is_reached ? 'Skipped (Reached)' : 'Not Reached') : '')).replace(/"/g, '""')}"`,
         `"${(s.correct_answer_text || correctAnswerKey || '').replace(/"/g, '""')}"`,
+        String(s.response_time_seconds ?? ''),
         String(s.marks_awarded ?? 0),
       ]),
     ];
@@ -222,6 +251,17 @@ export function QuestionResponsesModal({
                   {points} {points === 1 ? 'Mark' : 'Marks'}
                 </span>
               )}
+              <span
+                className={`px-2.5 py-0.5 rounded-lg font-bold text-xs border ${
+                  activeTab === 'CORRECT'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : activeTab === 'WRONG'
+                    ? 'bg-red-50 text-red-800 border-red-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                }`}
+              >
+                Viewing {activeTab === 'CORRECT' ? 'Correct' : activeTab === 'WRONG' ? 'Incorrect' : 'Unanswered'} Candidates ({totalItems})
+              </span>
               {correctAnswerKey && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-xs font-semibold truncate max-w-xs sm:max-w-md">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
@@ -312,7 +352,7 @@ export function QuestionResponsesModal({
                 aria-pressed={activeTab === 'SKIPPED'}
               >
                 <MinusCircle className="w-3.5 h-3.5" />
-                <span>Skipped</span>
+                <span>Unanswered</span>
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                     activeTab === 'SKIPPED' ? 'bg-white/25 text-white' : 'bg-gray-200 text-gray-700'
@@ -371,32 +411,53 @@ export function QuestionResponsesModal({
                   <th className="py-2.5 px-3">Candidate</th>
                   <th className="py-2.5 px-3">Roll Number</th>
                   <th className="py-2.5 px-3">Department / College</th>
-                  <th className="py-2.5 px-3">Selected Choice</th>
+                  <th className="py-2.5 px-3">
+                    {activeTab === 'SKIPPED' ? 'Status / Reach' : 'Submitted Choice'}
+                  </th>
                   <th className="py-2.5 px-3">Result</th>
+                  <th className="py-2.5 px-3">Response Time</th>
                   <th className="py-2.5 px-3 text-right">Marks</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {paginatedList.map((item, idx) => (
-                  <tr key={`${item.roll_number}-${idx}`} className="hover:bg-gray-50/70 transition">
+                  <tr key={`${item.roll_number || item.student_id || idx}-${idx}`} className="hover:bg-gray-50/70 transition">
                     <td className="py-2.5 px-3 font-semibold text-gray-900">{item.student_name}</td>
                     <td className="py-2.5 px-3 font-mono text-gray-600 font-semibold">{item.roll_number}</td>
                     <td className="py-2.5 px-3 text-gray-500">
                       {item.department || 'N/A'}{item.college ? ` • ${item.college}` : ''}
                     </td>
                     <td className="py-2.5 px-3">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold max-w-[220px] truncate ${
-                          activeTab === 'CORRECT'
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            : activeTab === 'WRONG'
-                            ? 'bg-red-50 text-red-800 border border-red-200'
-                            : 'bg-gray-100 text-gray-600'
-                        }`}
-                        title={item.selected_option_text}
-                      >
-                        {item.selected_option_text || '—'}
-                      </span>
+                      {activeTab === 'SKIPPED' ? (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {item.attempt_status && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                              {item.attempt_status}
+                            </span>
+                          )}
+                          {item.is_reached ? (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              Skipped (Reached)
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-50 text-slate-500 border border-slate-200">
+                              Not Reached
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold max-w-[220px] truncate ${
+                            activeTab === 'CORRECT'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-red-50 text-red-800 border border-red-200'
+                          }`}
+                          title={item.selected_option_text}
+                        >
+                          {item.selected_option_letter ? `${item.selected_option_letter}: ` : ''}
+                          {item.selected_option_text || '—'}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3">
                       {activeTab === 'CORRECT' ? (
@@ -409,9 +470,12 @@ export function QuestionResponsesModal({
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-500">
-                          <MinusCircle className="w-3.5 h-3.5" /> Skipped
+                          <MinusCircle className="w-3.5 h-3.5" /> Unanswered
                         </span>
                       )}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-gray-600 text-xs">
+                      {item.response_time_seconds ? `${item.response_time_seconds}s` : '—'}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">
                       {item.marks_awarded ?? 0} pts

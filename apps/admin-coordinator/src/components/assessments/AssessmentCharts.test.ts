@@ -68,35 +68,33 @@ describe('AssessmentCharts Logic & Arc Math', () => {
   });
 
   describe('Status Distribution Math & Category Proportions', () => {
-    it('correctly aggregates operational statuses and derives exact percentage proportions', () => {
-      const completed = 45;
-      const inProgress = 15;
-      const notStarted = 30;
-      const terminated = 6;
-      const expired = 4;
-      const totalCapacity = 100;
+    it('correctly aggregates operational statuses and derives exact percentage proportions based strictly on actual participants', () => {
+      const inProgress = 10;
+      const completed = 50;
+      const expired = 15;
+      const terminated = 5;
 
-      const terminatedTotal = terminated + expired; // 10
-      const sum = completed + inProgress + notStarted + terminatedTotal; // 100
+      const totalParticipants = inProgress + completed + expired + terminated; // 80
 
-      expect(sum).toBe(totalCapacity);
+      expect(totalParticipants).toBe(80);
 
-      const completedPct = (completed / sum) * 100;
-      const inProgressPct = (inProgress / sum) * 100;
-      const notStartedPct = (notStarted / sum) * 100;
-      const terminatedPct = (terminatedTotal / sum) * 100;
+      const inProgressPct = (inProgress / totalParticipants) * 100;
+      const completedPct = (completed / totalParticipants) * 100;
+      const expiredPct = (expired / totalParticipants) * 100;
+      const terminatedPct = (terminated / totalParticipants) * 100;
 
-      expect(completedPct).toBe(45);
-      expect(inProgressPct).toBe(15);
-      expect(notStartedPct).toBe(30);
-      expect(terminatedPct).toBe(10);
+      expect(inProgressPct).toBe(12.5);
+      expect(completedPct).toBe(62.5);
+      expect(expiredPct).toBe(18.75);
+      expect(terminatedPct).toBe(6.25);
     });
 
     it('safely handles zero participants without division by zero', () => {
-      const completed = 0;
       const inProgress = 0;
-      const notStarted = 0;
-      const total = completed + inProgress + notStarted;
+      const completed = 0;
+      const expired = 0;
+      const terminated = 0;
+      const total = inProgress + completed + expired + terminated;
 
       const pct = total > 0 ? (completed / total) * 100 : 0;
       expect(pct).toBe(0);
@@ -172,6 +170,67 @@ describe('AssessmentCharts Logic & Arc Math', () => {
       const accuracy = totalResponses > 0 ? (correct / totalResponses) * 100 : 0;
       expect(accuracy).toBe(0);
       expect(Number.isNaN(accuracy)).toBe(false);
+    });
+  });
+
+  describe('AccuracyDonutChart Analytics & Reconciliation Rules', () => {
+    it('calculates accuracy strictly as (Correct / Answered) * 100 and never treats unanswered as incorrect', () => {
+      const correct = 55;
+      const incorrect = 26;
+      const unanswered = 74;
+
+      const answered = correct + incorrect; // 81 answered
+      const evaluatedTotal = correct + incorrect + unanswered; // 155 total candidates
+
+      const accuracyPct = answered > 0 ? ((correct * 100) / answered).toFixed(0) : '0';
+      expect(accuracyPct).toBe('68'); // 55 / 81 = 67.9% -> 68%
+
+      // Denominator for slice proportions must sum to 100% of total candidates
+      const correctSlicePct = ((correct * 100) / evaluatedTotal).toFixed(0);
+      const incorrectSlicePct = ((incorrect * 100) / evaluatedTotal).toFixed(0);
+      const unansweredSlicePct = ((unanswered * 100) / evaluatedTotal).toFixed(0);
+
+      expect(Number(correctSlicePct)).toBe(35); // 55 / 155 = 35.48% -> 35%
+      expect(Number(incorrectSlicePct)).toBe(17); // 26 / 155 = 16.77% -> 17%
+      expect(Number(unansweredSlicePct)).toBe(48); // 74 / 155 = 47.74% -> 48%
+      expect(Number(correctSlicePct) + Number(incorrectSlicePct) + Number(unansweredSlicePct)).toBe(100);
+    });
+
+    it('reconciles Question 1 production values (109 correct, 57 incorrect, 131 unanswered = 297 total)', () => {
+      const correct = 109;
+      const incorrect = 57;
+      const unanswered = 131;
+
+      const answered = correct + incorrect; // 166
+      expect(answered).toBe(166);
+
+      const totalCandidates = answered + unanswered; // 297
+      expect(totalCandidates).toBe(297);
+
+      const accuracy = ((correct * 100) / answered).toFixed(1);
+      expect(accuracy).toBe('65.7');
+    });
+
+    it('handles edge cases: 0 responses, 100% correct, 100% incorrect, 100% unanswered', () => {
+      // 0 responses
+      const zeroAnswered = 0 + 0;
+      const zeroAcc = zeroAnswered > 0 ? ((0 * 100) / zeroAnswered).toFixed(0) : '0';
+      expect(zeroAcc).toBe('0');
+
+      // 100% correct
+      const allCorrectAnswered = 50 + 0;
+      const allCorrectAcc = ((50 * 100) / allCorrectAnswered).toFixed(0);
+      expect(allCorrectAcc).toBe('100');
+
+      // 100% incorrect
+      const allIncorrectAnswered = 0 + 50;
+      const allIncorrectAcc = ((0 * 100) / allIncorrectAnswered).toFixed(0);
+      expect(allIncorrectAcc).toBe('0');
+
+      // 100% unanswered (0 correct, 0 incorrect, 50 unanswered)
+      const allUnansweredAnswered = 0 + 0;
+      const allUnansweredAcc = allUnansweredAnswered > 0 ? ((0 * 100) / allUnansweredAnswered).toFixed(0) : '0';
+      expect(allUnansweredAcc).toBe('0');
     });
   });
 });

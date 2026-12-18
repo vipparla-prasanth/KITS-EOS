@@ -18,9 +18,15 @@ import {
   Flame,
   Search,
   Info,
+  Building2,
+  UserPlus,
 } from 'lucide-react';
 import {
   assessmentService,
+  formatMarks,
+  sumMarks,
+  toCleanMarksNumber,
+  calculateMarksPercentage,
   supabase,
   type Assessment,
   type AssessmentAttempt,
@@ -39,6 +45,10 @@ import {
   type LocalAnswerRecord,
 } from '../../utils/assessmentStorage';
 import { LeaderboardCelebration } from '../../components/assessments/LeaderboardCelebration';
+import {
+  getGuestCandidateSession,
+  clearGuestCandidateSession,
+} from '../../utils/guestExamHelpers';
 
 interface AssessmentResultViewProps {
   assessment: Assessment;
@@ -70,28 +80,78 @@ export function AssessmentResultView({
   unacknowledgedAnswers = [],
   realtimeStatus = 'STATIC',
 }: AssessmentResultViewProps) {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'SCORE' | 'REVIEW' | 'LEADERBOARD'>('SCORE');
   const [downloadingResultPdf, setDownloadingResultPdf] = useState(false);
   const [downloadingResultPng, setDownloadingResultPng] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
+  const candidateDisplayName = useMemo(() => {
+    return (
+      profile?.full_name ||
+      attempt.guest_full_name ||
+      attempt.identity_snapshot?.full_name ||
+      'Guest Participant'
+    );
+  }, [profile?.full_name, attempt.guest_full_name, attempt.identity_snapshot]);
+
+  const candidateRollNumber = useMemo(() => {
+    return (
+      profile?.roll_number ||
+      attempt.guest_roll_number ||
+      attempt.identity_snapshot?.roll_number ||
+      ''
+    );
+  }, [profile?.roll_number, attempt.guest_roll_number, attempt.identity_snapshot]);
+
+  const candidateDepartment = useMemo(() => {
+    return (
+      profile?.department ||
+      attempt.guest_department ||
+      attempt.identity_snapshot?.department ||
+      ''
+    );
+  }, [profile?.department, attempt.guest_department, attempt.identity_snapshot]);
+
   const isCurrentStudent = useCallback(
     (entry: LeaderboardEntry) => {
-      if (entry.student_id && profile?.user_id && entry.student_id === profile.user_id) return true;
-      const myName = (profile?.full_name || '').trim().toLowerCase();
-      if (myName && entry.student_name && entry.student_name.trim().toLowerCase() === myName) return true;
+      const targetStudentId = profile?.user_id || attempt.student_id;
+      if (entry.student_id && targetStudentId && entry.student_id === targetStudentId) {
+        return true;
+      }
+      if (
+        candidateRollNumber &&
+        entry.roll_number &&
+        entry.roll_number.trim().toUpperCase() === candidateRollNumber.trim().toUpperCase()
+      ) {
+        return true;
+      }
+      const myName = candidateDisplayName.trim().toLowerCase();
+      if (
+        myName &&
+        myName !== 'guest participant' &&
+        entry.student_name &&
+        entry.student_name.trim().toLowerCase() === myName
+      ) {
+        return true;
+      }
       return false;
     },
-    [profile]
+    [profile?.user_id, attempt.student_id, candidateRollNumber, candidateDisplayName]
   );
 
-  // Calculate total possible points
+  // Calculate total possible points (precision-safe)
   const totalPoints = useMemo(
-    () => questions.reduce((acc, q) => acc + (Number(q.points) || 0), 0),
+    () => sumMarks(questions.map((q) => Number(q.points) || 0)),
     [questions]
   );
-  const earnedScore = Number(attempt.question_score ?? attempt.score) || 0;
-  const scorePercentage = totalPoints > 0 ? (earnedScore / totalPoints) * 100 : 0;
+
+  const hasDescriptive = useMemo(() => {
+    return questions.some((q) => q.question_type === 'DESCRIPTIVE');
+  }, [questions]);
+
+  const earnedScore = toCleanMarksNumber(attempt.question_score ?? attempt.score, 0);
+  const scorePercentage = calculateMarksPercentage(earnedScore, totalPoints, 1);
   const isPassed = scorePercentage >= assessment.passing_percentage;
   const isTerminated =
     attempt.status === 'TERMINATED' || (attempt.strike_count != null && attempt.strike_count >= 3);
@@ -121,8 +181,8 @@ export function AssessmentResultView({
 
   // Find official rank if closed
   const officialRank = useMemo(() => {
-    return isClosed ? leaderboard.find((l) => l.student_name === profile?.full_name)?.rank : null;
-  }, [isClosed, leaderboard, profile?.full_name]);
+    return isClosed ? leaderboard.find((l) => isCurrentStudent(l))?.rank ?? null : null;
+  }, [isClosed, leaderboard, isCurrentStudent]);
 
   // Campus-appropriate result message (terminated proctoring, passing celebration, or encouragement)
   const resultMessage = useMemo(() => {
@@ -139,9 +199,9 @@ export function AssessmentResultView({
   const getExportOptions = useCallback(
     () => ({
       assessmentTitle: assessment.title,
-      studentName: profile?.full_name || 'Student Candidate',
-      rollNumber: profile?.roll_number || '',
-      department: profile?.department || '',
+      studentName: candidateDisplayName,
+      rollNumber: candidateRollNumber,
+      department: candidateDepartment,
       college: profile?.college || 'KITS Akshar Institute of Technology',
       completionDate: attempt.submitted_at
         ? new Date(attempt.submitted_at).toLocaleString('en-IN', {
@@ -171,9 +231,9 @@ export function AssessmentResultView({
     [
       assessment.title,
       assessment.passing_percentage,
-      profile?.full_name,
-      profile?.roll_number,
-      profile?.department,
+      candidateDisplayName,
+      candidateRollNumber,
+      candidateDepartment,
       profile?.college,
       attempt.submitted_at,
       attempt.strike_count,
@@ -247,8 +307,99 @@ export function AssessmentResultView({
     );
   }, [assessment?.end_time]);
 
-  // Pre-deadline Submission Waiting Screen (Delayed Answer Disclosure)
-  if (!isClosed && attempt.status === 'SUBMITTED' && !isTerminated) {
+  // Candidate-Level Publication Check for Descriptive Assessments
+  const isUnderRevision = attempt.evaluation_status === 'REVISION_PENDING';
+  const isCandidatePublished = Boolean(
+    (attempt.is_published || assessment.results_published) && !isUnderRevision
+  );
+
+  // Descriptive Assessment Waiting Screen (Hides provisional marks, ranks, and analytics until candidate is individually published)
+  if (hasDescriptive && !isCandidatePublished && attempt.status !== 'IN_PROGRESS') {
+    return (
+      <div className="min-h-screen bg-gray-50 py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-2xl mx-auto space-y-6">
+          <Link
+            to="/assessments"
+            className="inline-flex items-center text-xs font-semibold text-gray-500 hover:text-gray-800 transition"
+          >
+            <ArrowLeft className="w-4 h-4 mr-1" /> Back to Assessment Directory
+          </Link>
+
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-8 sm:p-12 text-center space-y-6">
+            <div className={`w-20 h-20 rounded-3xl flex items-center justify-center mx-auto border shadow-sm ${
+              isUnderRevision ? 'bg-blue-50 text-blue-600 border-blue-200' : 'bg-amber-50 text-amber-600 border-amber-200'
+            }`}>
+              <Clock className="w-10 h-10" />
+            </div>
+
+            <div className="space-y-2">
+              {assessment.conducted_by && (
+                <span className="inline-flex items-center text-xs font-semibold px-3 py-1 rounded-full bg-blue-50 text-[#003366] border border-blue-200 mx-auto">
+                  <Building2 className="w-3.5 h-3.5 mr-1 text-[#003366]" />
+                  Conducted by: {assessment.conducted_by}
+                </span>
+              )}
+              <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
+                {isUnderRevision
+                  ? 'Assessment Result — Under Post-Publication Review'
+                  : 'Assessment Submitted — Under Evaluation'}
+              </h1>
+              <p className="text-xs sm:text-sm text-gray-600 max-w-md mx-auto leading-relaxed">
+                {isUnderRevision
+                  ? 'Your assessment results are currently undergoing authorized review by your academic coordinator. Updated marks will be published soon.'
+                  : 'Your answers have been securely recorded. This assessment contains descriptive questions that require manual evaluation by your academic coordinator.'}
+              </p>
+            </div>
+
+            <div className={`p-5 sm:p-6 rounded-2xl border max-w-lg mx-auto space-y-2 ${
+              isUnderRevision
+                ? 'bg-gradient-to-br from-blue-50 to-indigo-50/50 border-blue-200/80'
+                : 'bg-gradient-to-br from-amber-50 to-orange-50/50 border-amber-200/80'
+            }`}>
+              <div className={`flex items-center justify-center space-x-1.5 text-xs font-bold uppercase tracking-wider ${
+                isUnderRevision ? 'text-blue-800' : 'text-amber-800'
+              }`}>
+                <Clock className={`w-4 h-4 ${isUnderRevision ? 'text-blue-600' : 'text-amber-600'}`} />
+                <span>{isUnderRevision ? 'Evaluation Revision In Progress' : 'Manual Evaluation In Progress'}</span>
+              </div>
+              <p className="text-sm font-semibold text-gray-800">
+                {isUnderRevision ? 'Awaiting Revised Result Publication' : 'Awaiting Coordinator Evaluation & Publication'}
+              </p>
+              <p className={`text-xs pt-1 leading-relaxed ${isUnderRevision ? 'text-blue-800' : 'text-amber-800'}`}>
+                {isUnderRevision
+                  ? 'Your previous results have been temporarily withdrawn for marks correction. Your revised score and question review will be visible once published.'
+                  : 'Your total score, awarded marks, and detailed question review will be published once your candidate evaluation is finalized by the coordinator.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full sm:w-auto px-6 py-2.5 bg-[#003366] hover:bg-blue-900 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center justify-center space-x-2 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Page Now</span>
+              </button>
+              <Link
+                to="/assessments"
+                className="w-full sm:w-auto px-6 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition text-center"
+              >
+                Back to Assessments
+              </Link>
+            </div>
+
+            <div className="pt-4 border-t border-gray-100 text-[11px] text-gray-400 font-mono">
+              Submission ID: {attempt.id} • Submitted at: {attempt.submitted_at ? new Date(attempt.submitted_at).toLocaleTimeString() : 'Recorded'}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Pre-deadline Submission Waiting Screen (Delayed Answer Disclosure for objective assessments)
+  if (!hasDescriptive && !isClosed && attempt.status === 'SUBMITTED' && !isTerminated) {
     return (
       <div className="min-h-screen bg-gray-50 py-10 px-4 sm:px-6 lg:px-8">
         <div className="max-w-2xl mx-auto space-y-6">
@@ -265,6 +416,12 @@ export function AssessmentResultView({
             </div>
 
             <div className="space-y-2">
+              {assessment.conducted_by && (
+                <span className="inline-flex items-center text-xs font-semibold px-3 py-1 rounded-full bg-blue-50 text-[#003366] border border-blue-200 mx-auto">
+                  <Building2 className="w-3.5 h-3.5 mr-1 text-[#003366]" />
+                  Conducted by: {assessment.conducted_by}
+                </span>
+              )}
               <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
                 Assessment Submitted Successfully
               </h1>
@@ -326,7 +483,24 @@ export function AssessmentResultView({
           </Link>
 
           {/* Download Result Document Actions */}
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {assessment.access_mode === 'GUEST' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (assessment.id) {
+                    clearGuestCandidateSession(assessment.id);
+                  }
+                  navigate(`/assessments/${assessment.id}`);
+                }}
+                className="inline-flex items-center px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 shadow-2xs transition cursor-pointer"
+                title="Start a new candidate session on this device"
+              >
+                <UserPlus className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
+                <span>New Candidate</span>
+              </button>
+            )}
+
             <button
               onClick={handleDownloadResultPdf}
               disabled={downloadingResultPdf}
@@ -367,6 +541,12 @@ export function AssessmentResultView({
               <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight mt-1">
                 {assessment.title}
               </h1>
+              {assessment.conducted_by && (
+                <div className="flex items-center gap-2 mt-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl w-fit">
+                  <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Conducted by: {assessment.conducted_by}</span>
+                </div>
+              )}
             </div>
 
             <span
@@ -420,8 +600,8 @@ export function AssessmentResultView({
                 Academic Score
               </span>
               <div className="text-3xl font-extrabold text-gray-900 mt-1 font-mono">
-                {earnedScore}
-                <span className="text-xs font-normal text-gray-400"> / {totalPoints} pts</span>
+                {formatMarks(earnedScore)}
+                <span className="text-xs font-normal text-gray-400"> / {formatMarks(totalPoints)} pts</span>
               </div>
               <span className="text-[10px] text-gray-500 font-mono block mt-1">
                 Standard Question Marks
@@ -433,7 +613,7 @@ export function AssessmentResultView({
                 Score Percentage
               </span>
               <div className="text-3xl font-extrabold text-gray-900 mt-1 font-mono">
-                {scorePercentage.toFixed(1)}%
+                {formatMarks(scorePercentage)}%
               </div>
               <span className="text-[10px] text-gray-500 font-mono block mt-1">
                 Required: {assessment.passing_percentage}%
@@ -489,7 +669,7 @@ export function AssessmentResultView({
         </div>
 
         {/* ================================================================= */}
-        {/* AWARDS & CERTIFICATE SECTION                                      */}
+        {/* ACADEMIC STATUS & ACHIEVEMENT SUMMARY                             */}
         {/* ================================================================= */}
         {isTerminated ? (
           <div className="p-5 bg-red-50/70 border border-red-200 rounded-3xl flex items-start space-x-3.5 text-red-900">
@@ -499,7 +679,7 @@ export function AssessmentResultView({
                 Examination Terminated — Proctoring Disqualification
               </h4>
               <p className="text-red-800 leading-relaxed">
-                Because this examination session incurred 3 proctoring strikes for window focus loss or tab switching, it has been disqualified from institutional certificates and leaderboard awards. Your saved answers and score transcript remain on record for administrative verification.
+                Because this examination session incurred 3 proctoring strikes for window focus loss or tab switching, it has been disqualified from institutional distinctions and leaderboard awards. Your saved answers and score transcript remain on record for administrative verification.
               </p>
             </div>
           </div>
@@ -652,18 +832,20 @@ export function AssessmentResultView({
                 : 'border-transparent text-gray-500 hover:text-gray-800'
             }`}
           >
-            Question Review {!isClosed && '(Locked)'}
+            Question Review {!isClosed && !assessment.results_published && !attempt.is_published && '(Locked)'}
           </button>
-          <button
-            onClick={() => setActiveTab('LEADERBOARD')}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition border-b-2 cursor-pointer ${
-              activeTab === 'LEADERBOARD'
-                ? 'border-kits-red text-kits-red'
-                : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            Assessment Leaderboard
-          </button>
+          {!hasDescriptive && (
+            <button
+              onClick={() => setActiveTab('LEADERBOARD')}
+              className={`pb-3 text-xs font-bold uppercase tracking-wider transition border-b-2 cursor-pointer ${
+                activeTab === 'LEADERBOARD'
+                  ? 'border-kits-red text-kits-red'
+                  : 'border-transparent text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              Assessment Leaderboard
+            </button>
+          )}
         </div>
 
         {/* Tab 1: Overview */}
@@ -734,9 +916,17 @@ export function AssessmentResultView({
             <div className="space-y-4">
               {questions.map((q, idx) => {
                 const candidateAns = answersByQuestionId[q.id];
-                const isAnswered = Boolean(candidateAns);
+                const isAnswered = Boolean(
+                  candidateAns && (
+                    candidateAns.selected_option_id ||
+                    (candidateAns.selected_option_ids && candidateAns.selected_option_ids.length > 0) ||
+                    candidateAns.selected_boolean !== null ||
+                    (candidateAns.text_answer && candidateAns.text_answer.trim().length > 0)
+                  )
+                );
                 const isCorrect = candidateAns?.is_correct === true;
                 const correctOptionId = isClosed ? solutionsMap[q.id]?.correct_option_id : null;
+                const correctOptionIds = isClosed ? solutionsMap[q.id]?.correct_option_ids : null;
                 const correctBoolean = isClosed ? solutionsMap[q.id]?.correct_boolean : null;
 
                 return (
@@ -745,18 +935,60 @@ export function AssessmentResultView({
                     className={`bg-white rounded-2xl border p-5 shadow-sm space-y-3 ${
                       !isAnswered
                         ? 'border-amber-200 bg-amber-50/20'
+                        : q.question_type === 'DESCRIPTIVE'
+                        ? candidateAns?.evaluation_status === 'EVALUATED'
+                          ? Number(candidateAns?.awarded_marks) === Number(q.points)
+                            ? 'border-emerald-300 bg-emerald-50/10'
+                            : Number(candidateAns?.awarded_marks) > 0
+                            ? 'border-amber-300 bg-amber-50/10'
+                            : 'border-red-300 bg-red-50/10'
+                          : 'border-slate-300 bg-slate-50/20'
                         : isCorrect
                         ? 'border-emerald-300 bg-emerald-50/10'
                         : 'border-red-300 bg-red-50/10'
                     }`}
                   >
                     <div className="flex justify-between items-center text-xs">
-                      <span className="font-bold text-gray-900">Question {idx + 1}</span>
+                      <div className="flex items-center space-x-2">
+                        <span className="font-bold text-gray-900">Question {idx + 1}</span>
+                        {q.question_type === 'DESCRIPTIVE' && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                            Descriptive (Max {q.points} Marks)
+                          </span>
+                        )}
+                        {q.answer_mode === 'MULTIPLE' && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            Multiple Answers
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center space-x-2">
                         {!isAnswered ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
                             Unattempted (0 pts)
                           </span>
+                        ) : q.question_type === 'DESCRIPTIVE' ? (
+                          candidateAns?.evaluation_status === 'EVALUATED' ? (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                Number(candidateAns?.awarded_marks) === Number(q.points)
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : Number(candidateAns?.awarded_marks) > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-red-100 text-red-800'
+                              }`}
+                            >
+                              {Number(candidateAns?.awarded_marks) === Number(q.points)
+                                ? `Correct (+${candidateAns?.awarded_marks ?? 0} pts)`
+                                : Number(candidateAns?.awarded_marks) > 0
+                                ? `Partially Correct (+${candidateAns?.awarded_marks ?? 0} pts)`
+                                : `Wrong (0 pts)`}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                              Pending Evaluation
+                            </span>
+                          )
                         ) : isCorrect ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                             Correct (+{candidateAns.points_awarded} pts)
@@ -775,8 +1007,16 @@ export function AssessmentResultView({
                     {q.question_type === 'MCQ' && (
                       <div className="space-y-2 pt-1">
                         {q.options?.map((opt, oIdx) => {
-                          const isSelected = candidateAns?.selected_option_id === opt.id;
-                          const isCorrectKey = isClosed && correctOptionId === opt.id;
+                          const candidateSelectedIds = candidateAns?.selected_option_ids && candidateAns.selected_option_ids.length > 0
+                            ? candidateAns.selected_option_ids
+                            : (candidateAns?.selected_option_id ? [candidateAns.selected_option_id] : []);
+                          const isSelected = Boolean(opt.id && candidateSelectedIds.includes(opt.id));
+
+                          const targetCorrectIds = correctOptionIds && correctOptionIds.length > 0
+                            ? correctOptionIds
+                            : (correctOptionId ? [correctOptionId] : []);
+                          const isCorrectKey = Boolean(opt.id && isClosed && targetCorrectIds.includes(opt.id));
+
                           const isIncorrectSelection = isSelected && isClosed ? !isCorrectKey : isSelected && !isCorrect;
                           const isCorrectSelection = isSelected && isClosed ? isCorrectKey : isSelected && isCorrect;
 
@@ -872,22 +1112,63 @@ export function AssessmentResultView({
                       </div>
                     )}
 
+                    {/* Descriptive Display */}
+                    {q.question_type === 'DESCRIPTIVE' && (
+                      <div className="space-y-3 pt-2">
+                        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                          <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                            <span>Your Submitted Answer:</span>
+                            <span className="text-[11px] font-normal text-slate-500">
+                              Max Marks: {q.points}
+                            </span>
+                          </div>
+                          {candidateAns?.text_answer ? (
+                            <p className="text-sm text-slate-900 whitespace-pre-wrap font-sans leading-relaxed">
+                              {candidateAns.text_answer}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-400 italic">No answer submitted.</p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between text-xs px-1 gap-2">
+                          <span className="font-semibold text-slate-600">
+                            Evaluation Status:{' '}
+                            <span className={candidateAns?.evaluation_status === 'EVALUATED' ? 'text-emerald-700 font-bold' : 'text-amber-600 font-bold'}>
+                              {candidateAns?.evaluation_status === 'EVALUATED' ? 'Evaluated' : 'Pending Evaluation'}
+                            </span>
+                          </span>
+                          {candidateAns?.evaluation_status === 'EVALUATED' && (
+                            <span className="font-bold text-slate-900">
+                              Marks Awarded: {formatMarks(candidateAns.awarded_marks ?? 0)} / {formatMarks(q.points)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Explanation Callout (Revealed when review permitted) */}
-                    {isClosed && (solutionsMap[q.id]?.explanation || q.explanation) && (
-                      <div className="mt-3 p-3.5 bg-blue-50/70 border border-blue-200/90 rounded-xl text-xs space-y-1.5">
+                    {(isClosed || assessment.results_published || attempt.is_published) && (
+                      <div className={`mt-3 p-3.5 rounded-xl text-xs space-y-1.5 ${
+                        (solutionsMap[q.id]?.explanation || q.explanation)
+                          ? 'bg-blue-50/70 border border-blue-200/90'
+                          : 'bg-gray-50 border border-gray-200'
+                      }`}>
                         <div className="flex items-center space-x-1.5 font-bold text-blue-900">
                           <Sparkles className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
                           <span>Explanation:</span>
                         </div>
-                        <p className="text-gray-700 whitespace-pre-line leading-relaxed pl-5">
-                          {solutionsMap[q.id]?.explanation || q.explanation}
+                        <p className={`whitespace-pre-line leading-relaxed pl-5 ${
+                          (solutionsMap[q.id]?.explanation || q.explanation) ? 'text-gray-700' : 'text-gray-500 italic'
+                        }`}>
+                          {solutionsMap[q.id]?.explanation || q.explanation || 'No explanation available.'}
                         </p>
                       </div>
                     )}
 
-                    {!isClosed && (
+                    {!isClosed && !assessment.results_published && !attempt.is_published && (
                       <p className="text-[10px] text-gray-400 italic pt-1">
-                        Answer key hidden until examination closing time.
+                        Answer key and evaluation review hidden until examination closing and results publication.
                       </p>
                     )}
                   </div>
@@ -897,8 +1178,8 @@ export function AssessmentResultView({
           </div>
         )}
 
-        {/* Tab 3: Leaderboard */}
-        {activeTab === 'LEADERBOARD' && (
+        {/* Tab 3: Leaderboard (strictly disabled for assessments with descriptive questions) */}
+        {!hasDescriptive && activeTab === 'LEADERBOARD' && (
           <div className="space-y-6 relative">
             <LeaderboardCelebration
               assessmentId={assessment?.id || attempt.assessment_id}
@@ -977,7 +1258,7 @@ export function AssessmentResultView({
                     </div>
                     <div>
                       <div className="flex items-center space-x-1.5">
-                        <span className="text-xs font-bold text-gray-900">{profile?.full_name || 'Your Standing'}</span>
+                        <span className="text-xs font-bold text-gray-900">{candidateDisplayName || 'Your Standing'}</span>
                         <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-kits-blue text-white uppercase">You</span>
                       </div>
                       <p className="text-[11px] text-gray-500">
@@ -1270,17 +1551,32 @@ export function AssessmentResult() {
   const [isVerifyingStatus, setIsVerifyingStatus] = useState(false);
   const [realtimeStatus, setRealtimeStatus] = useState<'CONNECTED' | 'RECONNECTING' | 'STATIC'>('STATIC');
 
+  const fetchAttemptRecord = useCallback(
+    async (asmId: string, accessMode?: string): Promise<{ data: AssessmentAttempt | null; error: any }> => {
+      if (accessMode === 'GUEST') {
+        const guestToken = getGuestCandidateSession(asmId);
+        if (guestToken) {
+          return assessmentService.guestGetAttemptState(asmId, guestToken);
+        }
+        return { data: null, error: null };
+      }
+      return assessmentService.getMyAttempt(asmId);
+    },
+    []
+  );
+
   const loadResultData = useCallback(async () => {
     if (!assessmentId) return;
     setLoading(true);
     setError(null);
     try {
-      const [asmRes, attRes] = await Promise.all([
-        assessmentService.getStudentAssessmentById(assessmentId),
-        assessmentService.getMyAttempt(assessmentId),
-      ]);
-
+      const asmRes = await assessmentService.getStudentAssessmentById(assessmentId);
       if (asmRes.error || !asmRes.data) throw asmRes.error || new Error('Assessment not found');
+
+      const isGuest = asmRes.data.access_mode === 'GUEST';
+      const guestToken = isGuest ? getGuestCandidateSession(assessmentId) : null;
+      const attRes = await fetchAttemptRecord(assessmentId, asmRes.data.access_mode);
+
       if (!attRes.data) throw new Error('Attempt record not found.');
 
       // Check if attempt is still in progress
@@ -1306,15 +1602,22 @@ export function AssessmentResult() {
       // Finalized attempt: clear any pending state
       setIsFinalizingPending(false);
 
-      // Pass attempt ID to preserve stable candidate question order
-      const qRes = await assessmentService.getCandidateQuestions(assessmentId, attRes.data.id);
+      // Pass attempt ID and guest session token to preserve stable candidate question order
+      const qRes = await assessmentService.getCandidateQuestions(assessmentId, attRes.data.id, guestToken);
+
+      const questionsList = qRes.data || [];
+      const hasDesc = questionsList.some((q) => q.question_type === 'DESCRIPTIVE');
+      const isPublishedForStudent = Boolean(
+        (attRes.data.is_published || asmRes.data.results_published) &&
+          attRes.data.evaluation_status !== 'REVISION_PENDING'
+      );
 
       setAssessment(asmRes.data);
       setAttempt(attRes.data);
-      setQuestions(qRes.data || []);
+      setQuestions(questionsList);
 
       // Load saved answers
-      const ansRes = await assessmentService.getSavedAnswers(attRes.data.id);
+      const ansRes = await assessmentService.getSavedAnswers(attRes.data.id, guestToken);
       if (ansRes.data) {
         setAnswers(ansRes.data);
       }
@@ -1327,31 +1630,37 @@ export function AssessmentResult() {
         console.warn('[AssessmentResult] Failed to inspect local answers:', e);
       }
 
-      // Check if assessment is strictly closed to fetch solutions
-      const isClosedNow =
-        asmRes.data.status === 'CLOSED' &&
-        !!asmRes.data.end_time &&
-        new Date() >= new Date(asmRes.data.end_time);
-      if (isClosedNow) {
-        try {
-          const solRes = await assessmentService.getClosedAssessmentSolutions(assessmentId);
+      // Strictly block fetching solutions and leaderboard when candidate descriptive evaluation is unpublished
+      if (hasDesc && !isPublishedForStudent) {
+        setSolutionsMap({});
+        setLeaderboard([]);
+      } else {
+        // Check if assessment is strictly closed to fetch solutions
+        const isClosedNow =
+          asmRes.data.status === 'CLOSED' &&
+          !!asmRes.data.end_time &&
+          new Date() >= new Date(asmRes.data.end_time);
+        if (isClosedNow) {
+          try {
+            const solRes = await assessmentService.getClosedAssessmentSolutions(assessmentId);
 
-          if (solRes.data) {
-            const sMap: Record<string, any> = {};
-            solRes.data.forEach((s: any) => {
-              sMap[s.question_id] = s;
-            });
-            setSolutionsMap(sMap);
+            if (solRes.data) {
+              const sMap: Record<string, any> = {};
+              solRes.data.forEach((s: any) => {
+                sMap[s.question_id] = s;
+              });
+              setSolutionsMap(sMap);
+            }
+          } catch (e) {
+            console.error('Failed to load closed solutions:', e);
           }
-        } catch (e) {
-          console.error('Failed to load closed solutions:', e);
         }
-      }
 
-      // Pre-load leaderboard
-      const leadRes = await assessmentService.getAssessmentLeaderboard(assessmentId);
-      if (leadRes.data) {
-        setLeaderboard(leadRes.data);
+        // Pre-load leaderboard
+        const leadRes = await assessmentService.getAssessmentLeaderboard(assessmentId);
+        if (leadRes.data) {
+          setLeaderboard(leadRes.data);
+        }
       }
     } catch (err: any) {
       console.error('Failed to load assessment results:', err);
@@ -1495,7 +1804,7 @@ export function AssessmentResult() {
     if (!isFinalizingPending || !assessmentId) return;
     const interval = setInterval(async () => {
       try {
-        const attRes = await assessmentService.getMyAttempt(assessmentId);
+        const attRes = await fetchAttemptRecord(assessmentId, assessment?.access_mode);
         if (attRes.data && attRes.data.status !== 'IN_PROGRESS') {
           clearInterval(interval);
           await loadResultData();
@@ -1506,13 +1815,13 @@ export function AssessmentResult() {
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [isFinalizingPending, assessmentId, loadResultData]);
+  }, [isFinalizingPending, assessmentId, assessment?.access_mode, fetchAttemptRecord, loadResultData]);
 
   const handleManualCheckFinalization = async () => {
     if (!assessmentId) return;
     setIsVerifyingStatus(true);
     try {
-      const attRes = await assessmentService.getMyAttempt(assessmentId);
+      const attRes = await fetchAttemptRecord(assessmentId, assessment?.access_mode);
       if (attRes.data && attRes.data.status !== 'IN_PROGRESS') {
         await loadResultData();
       }
@@ -1577,11 +1886,37 @@ export function AssessmentResult() {
   // Loading State
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-        <div className="animate-spin rounded-full h-10 w-10 border-3 border-kits-red border-t-transparent" />
-        <p className="mt-4 text-xs font-semibold text-gray-400 uppercase tracking-widest">
-          Calculating Finalized Examination Results...
-        </p>
+      <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6 pb-20 font-sans motion-safe:animate-pulse" role="status" aria-busy="true">
+        {/* Result Header Hero Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-6 sm:p-10 shadow-2xs text-center space-y-4">
+          <div className="h-20 w-20 mx-auto rounded-full bg-gray-200" />
+          <div className="h-6 w-48 mx-auto bg-gray-200 rounded-lg" />
+          <div className="h-4 w-72 mx-auto bg-gray-100 rounded" />
+          <div className="flex justify-center gap-3 pt-2">
+            <div className="h-10 w-36 bg-gray-200 rounded-xl" />
+            <div className="h-10 w-36 bg-gray-100 rounded-xl" />
+          </div>
+        </div>
+
+        {/* 4 Performance Metric Cards Skeleton */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs space-y-2">
+              <div className="h-3 w-16 bg-gray-100 rounded" />
+              <div className="h-7 w-20 bg-gray-200 rounded-lg" />
+            </div>
+          ))}
+        </div>
+
+        {/* Detailed Review Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-6 shadow-2xs space-y-4">
+          <div className="h-5 w-40 bg-gray-200 rounded-md" />
+          <div className="space-y-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-20 bg-gray-50 rounded-2xl" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

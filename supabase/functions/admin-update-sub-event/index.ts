@@ -161,16 +161,50 @@ serve(async (req: Request) => {
       }
       updates.participation_type = updateFields.participation_type;
       if (updateFields.participation_type === 'SOLO') {
+        updates.min_team_size = 1;
         updates.max_team_size = 1;
       }
     }
-    
-    if (updateFields.max_team_size !== undefined && updates.participation_type !== 'SOLO') {
-      const size = Number(updateFields.max_team_size);
-      if (size < 1) {
-        throw new HttpError(400, 'VALIDATION_ERROR', 'max_team_size must be a number >= 1');
+
+    const effectivePartType = updates.participation_type ?? existingSubEvent.participation_type;
+    if (effectivePartType !== 'SOLO') {
+      const targetMax = updateFields.max_team_size !== undefined
+        ? Number(updateFields.max_team_size)
+        : Number(existingSubEvent.max_team_size || 4);
+      const targetMin = updateFields.min_team_size !== undefined
+        ? Number(updateFields.min_team_size)
+        : Number(existingSubEvent.min_team_size || 2);
+
+      if (!Number.isInteger(targetMax) || targetMax < 2) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'max_team_size must be a number >= 2 for Team/Both');
       }
-      updates.max_team_size = size;
+      if (!Number.isInteger(targetMin) || targetMin < 2) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'min_team_size must be a number >= 2 for Team/Both');
+      }
+      if (targetMin > targetMax) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'min_team_size cannot exceed max_team_size');
+      }
+      if (updateFields.max_team_size !== undefined) updates.max_team_size = targetMax;
+      if (updateFields.min_team_size !== undefined) updates.min_team_size = targetMin;
+    }
+
+    if (updateFields.college_restriction_mode !== undefined) {
+      const allowedRestrictionModes = ['OPEN', 'HOME_ONLY', 'CUSTOM'];
+      if (!allowedRestrictionModes.includes(updateFields.college_restriction_mode)) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid college_restriction_mode');
+      }
+      updates.college_restriction_mode = updateFields.college_restriction_mode;
+      if (updateFields.college_restriction_mode !== 'CUSTOM') {
+        updates.allowed_colleges = null;
+      }
+    }
+    if (updateFields.allowed_colleges !== undefined) {
+      updates.allowed_colleges = Array.isArray(updateFields.allowed_colleges)
+        ? updateFields.allowed_colleges.map((c: any) => String(c || '').trim()).filter(Boolean)
+        : null;
+    }
+    if (updateFields.allow_team_bulk_checkin !== undefined) {
+      updates.allow_team_bulk_checkin = Boolean(updateFields.allow_team_bulk_checkin);
     }
 
     if (updateFields.is_free !== undefined) {

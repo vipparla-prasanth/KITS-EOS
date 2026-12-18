@@ -85,7 +85,11 @@ export interface SubEvent {
   registration_end_time?: string | null;
   venue: string | null;
   participation_type: 'SOLO' | 'TEAM' | 'BOTH';
+  min_team_size?: number;
   max_team_size: number;
+  college_restriction_mode?: 'OPEN' | 'HOME_ONLY' | 'CUSTOM';
+  allowed_colleges?: string[] | null;
+  allow_team_bulk_checkin?: boolean;
   fee_amount_solo: number;
   fee_amount_team: number;
   is_free?: boolean;
@@ -122,6 +126,8 @@ export interface SubEvent {
 export interface TeamMember {
   id: string;
   team_id: string;
+  registration_id?: string | null;
+  sub_event_id?: string | null;
   user_id: string | null;
   is_leader: boolean;
   qr_identity: string;
@@ -131,6 +137,55 @@ export interface TeamMember {
   snapshot_college: string;
   snapshot_department: string;
   snapshot_year: number;
+  snapshot_section?: string | null;
+  snapshot_email?: string | null;
+  snapshot_phone?: string | null;
+  created_at?: string;
+  updated_at?: string | null;
+}
+
+export interface ParticipantDirectoryRecord {
+  member_id: string;
+  team_id: string;
+  registration_id: string;
+  sub_event_id: string;
+  sub_event_name: string;
+  event_id: string;
+  event_name: string;
+  team_name: string;
+  is_team: boolean;
+  team_size: number;
+  is_leader: boolean;
+  user_id: string | null;
+  full_name: string;
+  roll_number: string;
+  department: string;
+  year_of_study: number;
+  section: string | null;
+  email: string | null;
+  phone: string | null;
+  college: string;
+  manual_token: string;
+  qr_identity?: string;
+  registration_status: string;
+  payment_status: string;
+  is_attended: boolean;
+  check_in_time: string | null;
+  leader_name: string | null;
+  leader_roll_number: string | null;
+  leader_email?: string | null;
+  leader_phone?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface ParticipantScopeCounts {
+  individual_registrations: number;
+  team_registrations: number;
+  total_registrations: number;
+  individual_participants: number;
+  team_participants: number;
+  total_participants: number;
 }
 
 export interface Team {
@@ -245,6 +300,7 @@ export interface FeedbackResponse {
   rating_4: number;
   rating_5: number;
   comments: string | null;
+  created_at?: string;
   sub_events?: SubEvent;
   registrations?: Registration & {
     teams?: Team[];
@@ -371,6 +427,11 @@ export interface DashboardMetrics {
   totalCoordinators: number | null;
   totalRegistrations: number;
   confirmedRegistrations: number;
+  individualRegistrations?: number;
+  teamRegistrations?: number;
+  individualParticipants?: number;
+  teamParticipants?: number;
+  totalParticipants?: number;
   totalRevenue: number;
   totalAttendance: number;
   totalCertificates: number;
@@ -548,8 +609,11 @@ export interface PublishedResultCorrectionPreview {
 // ============================================================================
 
 export type AssessmentStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
-export type QuestionType = 'MCQ' | 'TRUE_FALSE';
+export type QuestionType = 'MCQ' | 'TRUE_FALSE' | 'DESCRIPTIVE';
+export type AnswerMode = 'SINGLE' | 'MULTIPLE';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED' | 'TERMINATED';
+export type EvaluationStatus = 'PENDING_EVALUATION' | 'EVALUATED';
+export type EvaluationClassification = 'CORRECT' | 'PARTIALLY_CORRECT' | 'WRONG' | 'PENDING';
 
 export interface SpeedBonusTier {
   rank?: number;
@@ -578,9 +642,14 @@ export interface Assessment {
   randomize_questions?: boolean;
   randomize_options?: boolean;
   speed_bonus_config?: SpeedBonusConfig;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+  guest_required_fields?: Array<'full_name' | 'roll_number' | 'academic_year' | 'department' | 'section'>;
   eligible_year?: string | null;
   eligible_department?: string | null;
   eligible_section?: string | null;
+  eligible_sections?: string[];
+  conducted_by?: string | null;
   event_id?: string | null;
   sub_event_id?: string | null;
   passing_percentage: number;
@@ -594,6 +663,9 @@ export interface Assessment {
   last_reopened_by?: string | null;
   current_revision_number?: number;
   has_draft_revision?: boolean;
+  results_published?: boolean;
+  results_published_at?: string | null;
+  results_published_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -604,6 +676,7 @@ export interface AssessmentRevisionQuestionData {
   id?: string;
   question_text: string;
   question_type: QuestionType;
+  answer_mode?: AnswerMode;
   points: number;
   time_limit_seconds?: number;
   is_manual_timer?: boolean;
@@ -630,6 +703,11 @@ export interface AssessmentRevision {
   randomize_questions: boolean;
   randomize_options: boolean;
   speed_bonus_config?: SpeedBonusConfig;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+  guest_required_fields?: Array<'full_name' | 'roll_number' | 'academic_year' | 'department' | 'section'>;
+  eligible_sections?: string[];
+  conducted_by?: string | null;
   questions_data: AssessmentRevisionQuestionData[];
   change_summary?: string;
   created_by?: string | null;
@@ -677,6 +755,7 @@ export interface AssessmentQuestion {
   assessment_id: string;
   question_text: string;
   question_type: QuestionType;
+  answer_mode?: AnswerMode;
   points: number;
   time_limit_seconds?: number;
   is_manual_timer?: boolean;
@@ -691,7 +770,18 @@ export interface AssessmentQuestion {
 export interface AssessmentAttempt {
   id: string;
   assessment_id: string;
-  student_id: string;
+  student_id?: string | null;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+  guest_full_name?: string | null;
+  guest_roll_number?: string | null;
+  guest_department?: string | null;
+  guest_academic_year?: string | null;
+  guest_section?: string | null;
+  identity_snapshot?: any;
+  device_session_token?: string | null;
+  is_reset?: boolean;
+  reset_count?: number;
   status: AttemptStatus;
   started_at: string;
   deadline: string;
@@ -709,6 +799,13 @@ export interface AssessmentAttempt {
   created_at: string;
   updated_at: string;
   assessments?: Assessment;
+  is_published?: boolean;
+  published_at?: string | null;
+  published_by?: string | null;
+  evaluation_status?: CandidateEvaluationWorkflowStatus;
+  reopened_at?: string | null;
+  reopened_by?: string | null;
+  reopened_count?: number;
 }
 
 export interface AssessmentAttemptAnswer {
@@ -716,7 +813,13 @@ export interface AssessmentAttemptAnswer {
   attempt_id: string;
   question_id: string;
   selected_option_id?: string | null;
+  selected_option_ids?: string[] | null;
   selected_boolean?: boolean | null;
+  text_answer?: string | null;
+  evaluation_status?: EvaluationStatus | null;
+  awarded_marks?: number | null;
+  evaluated_by?: string | null;
+  evaluated_at?: string | null;
   is_correct?: boolean | null;
   points_awarded?: number;
   eos_points?: number;
@@ -727,6 +830,134 @@ export interface AssessmentAttemptAnswer {
   answered_at: string;
   client_revision?: number | null;
   client_updated_at?: string | null;
+}
+
+export type CandidateEvaluationWorkflowStatus =
+  | 'PENDING'
+  | 'IN_PROGRESS'
+  | 'READY_TO_PUBLISH'
+  | 'PUBLISHED'
+  | 'REVISION_PENDING';
+
+export interface CandidateDescriptiveSummary {
+  attempt_id: string;
+  student_id?: string | null;
+  student_name: string;
+  roll_number: string;
+  department: string;
+  academic_year: string;
+  section: string;
+  attempt_status: AttemptStatus;
+  submitted_at?: string | null;
+  total_score: number;
+  total_descriptive_questions: number;
+  evaluated_count: number;
+  pending_count: number;
+  progress_percentage: number;
+  is_fully_evaluated: boolean;
+  is_published?: boolean;
+  published_at?: string | null;
+  published_by?: string | null;
+  evaluation_status?: CandidateEvaluationWorkflowStatus;
+  reopened_at?: string | null;
+  reopened_by?: string | null;
+  reopened_count?: number;
+}
+
+export interface DescriptiveEvaluationDashboardData {
+  success: boolean;
+  assessment_id: string;
+  assessment_title: string;
+  has_descriptive_questions: boolean;
+  total_candidates: number;
+  total_descriptive_questions: number;
+  total_descriptive_answers: number;
+  evaluated_answers: number;
+  pending_answers: number;
+  evaluation_progress_percentage: number;
+  candidates_awaiting_evaluation: number;
+  is_finalized: boolean;
+  finalized_at?: string | null;
+  finalized_by?: string | null;
+  candidates: CandidateDescriptiveSummary[];
+  published_candidates_count?: number;
+  ready_to_publish_candidates_count?: number;
+  in_progress_candidates_count?: number;
+  pending_evaluation_candidates_count?: number;
+  revision_pending_candidates_count?: number;
+}
+
+export interface BulkPublishSummaryResponse {
+  success: boolean;
+  assessment_id: string;
+  assessment_title: string;
+  total_candidates: number;
+  eligible_count: number;
+  already_published_count: number;
+  excluded_incomplete_count: number;
+  unsaved_or_incomplete_count: number;
+  invalid_count: number;
+  revision_pending_count: number;
+  no_descriptive_count: number;
+  eligible_attempt_ids: string[];
+}
+
+export interface BulkPublishFailedCandidate {
+  attempt_id: string;
+  student_name: string;
+  roll_number: string;
+  error: string;
+}
+
+export interface BulkPublishResultResponse {
+  success: boolean;
+  assessment_id: string;
+  published_count: number;
+  skipped_already_published_count: number;
+  excluded_incomplete_count: number;
+  failed_count: number;
+  published_attempt_ids: string[];
+  failed_candidates: BulkPublishFailedCandidate[];
+  published_at: string;
+  partial_failure: boolean;
+}
+
+export interface CandidateDescriptiveAnswerDetail {
+  question_id: string;
+  question_number: number;
+  question_text: string;
+  max_marks: number;
+  answer_id?: string | null;
+  text_answer?: string | null;
+  submitted_at?: string | null;
+  awarded_marks?: number | null;
+  evaluation_status: EvaluationStatus;
+  classification: EvaluationClassification;
+  evaluated_by?: string | null;
+  evaluated_at?: string | null;
+}
+
+export interface CandidateDescriptiveWorkspaceData {
+  success: boolean;
+  attempt_id: string;
+  assessment_id: string;
+  assessment_title: string;
+  revision_number?: number;
+  student_name: string;
+  roll_number: string;
+  department: string;
+  academic_year?: string;
+  section: string;
+  attempt_status: string;
+  is_finalized: boolean;
+  is_published?: boolean;
+  evaluation_status?: CandidateEvaluationWorkflowStatus;
+  published_at?: string | null;
+  published_by?: string | null;
+  reopened_at?: string | null;
+  reopened_count?: number;
+  assessment_results_published?: boolean;
+  answers: CandidateDescriptiveAnswerDetail[];
 }
 
 export interface AssessmentAttemptViolation {
@@ -747,6 +978,7 @@ export interface LeaderboardEntry {
   student_name: string;
   student_id?: string;
   roll_number?: string;
+  attempt_id?: string;
   score?: number;
   total_score?: number;
   question_score?: number;
@@ -755,6 +987,8 @@ export interface LeaderboardEntry {
   speed_bonus_score?: number;
   correct_answers_count?: number;
   total_response_time_seconds?: number;
+  status?: string;
+  is_provisional?: boolean;
 }
 
 export type AssessmentAwardType = 'FIRST_PLACE' | 'SECOND_PLACE' | 'THIRD_PLACE' | 'ACHIEVEMENT';
@@ -830,14 +1064,25 @@ export interface AssessmentLiveParticipant {
   student_name: string;
   roll_number: string;
   college: string;
+  department?: string | null;
+  academic_year?: string | null;
+  year_of_study?: string | number | null;
+  section?: string | null;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED' | null;
   status: AttemptStatus;
   started_at: string;
   submitted_at?: string | null;
   deadline: string;
+  last_answer_saved_at?: string | null;
+  last_activity_at?: string | null;
   elapsed_seconds: number;
+  remaining_seconds?: number | null;
+  is_stale?: boolean;
   strike_count: number;
   answered_count: number;
   total_questions: number;
+  total_questions_count?: number;
   score?: number | null;
   question_score?: number | null;
   eos_points?: number | null;
@@ -852,17 +1097,32 @@ export interface AssessmentQuestionProgress {
   question_text: string;
   question_type: QuestionType;
   sort_order: number;
+  question_number?: number;
   points: number;
   answered_count: number;
-  total_attempts: number;
-  participation_pct: number;
+  total_attempts?: number;
+  total_responses?: number;
+  participation_pct?: number;
   correct_count?: number;
+  incorrect_count?: number;
   wrong_count?: number;
+  unanswered_count?: number;
   skipped_count?: number;
   correct_pct?: number;
   wrong_pct?: number;
-  difficulty?: 'EASY' | 'MODERATE' | 'DIFFICULT' | 'INSUFFICIENT_ATTEMPTS';
+  accuracy_percentage?: number;
+  avg_response_time_seconds?: number;
+  difficulty?: 'EASY' | 'MODERATE' | 'DIFFICULT' | 'INSUFFICIENT_ATTEMPTS' | 'Insufficient Attempts';
+  correct_answer_preview?: string | null;
   options_distribution?: Array<{
+    option_id: string;
+    option_text: string;
+    sort_order: number;
+    selected_count: number;
+    selected_pct?: number;
+    is_correct?: boolean | null;
+  }>;
+  options_breakdown?: Array<{
     option_id: string;
     option_text: string;
     sort_order: number;
@@ -873,17 +1133,29 @@ export interface AssessmentQuestionProgress {
 }
 
 export interface QuestionResponseDetailStudent {
+  attempt_id?: string;
+  student_id?: string;
   student_name: string;
   roll_number: string;
   college?: string;
   department?: string;
+  section?: string;
+  selected_option_id?: string | null;
+  selected_option_ids?: string[] | null;
+  selected_option_letter?: string | null;
   selected_option_text?: string;
   correct_answer_text?: string;
   marks_awarded: number;
+  is_correct?: boolean;
+  response_time_seconds?: number | null;
+  attempt_status?: string | null;
+  is_reached?: boolean | null;
 }
 
 export interface QuestionResponseDetails {
   question_id: string;
+  question_type?: QuestionType;
+  answer_mode?: AnswerMode;
   question_text: string;
   points: number;
   correct_responses: QuestionResponseDetailStudent[];
@@ -892,19 +1164,29 @@ export interface QuestionResponseDetails {
 }
 
 export interface StudentAssessmentDetailedReport {
+  attempt_id?: string;
   student_name: string;
   roll_number: string;
   college: string;
   department: string;
+  year_of_study?: string | number | null;
   section?: string;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED' | null;
   assessment_id: string;
   assessment_title: string;
+  conducted_by?: string | null;
   status: AttemptStatus;
   started_at: string;
   submitted_at?: string | null;
+  deadline?: string | null;
+  last_activity_at?: string | null;
   elapsed_seconds: number;
+  strike_count?: number;
   total_score: number;
+  score?: number;
   question_points: number;
+  total_possible_points?: number;
   percentage: number;
   rank: number | null;
   is_tied?: boolean;
@@ -913,18 +1195,78 @@ export interface StudentAssessmentDetailedReport {
   skipped_count: number;
   is_passed: boolean;
   passing_percentage: number;
+  answers_released?: boolean;
+  is_released?: boolean;
+  questions_total?: number;
+  questions_answered?: number;
+  questions_unanswered?: number;
   question_breakdown?: Array<{
     question_id: string;
     question_text: string;
     question_type: QuestionType;
     points: number;
     selected_answer: string;
+    selected_answer_text?: string;
+    selected_boolean?: boolean | null;
+    selected_option_ids?: string[];
+    selected_option_id?: string | null;
+    options?: any[];
     correct_answer?: string;
+    correct_answer_text?: string;
+    correct_option_id?: string | null;
+    correct_option_ids?: string[];
+    correct_boolean?: boolean | null;
+    explanation?: string | null;
     is_correct: boolean;
     points_awarded: number;
+    marks_awarded?: number;
+    awarded_marks?: number | null;
+    text_answer?: string | null;
+    evaluation_status?: EvaluationStatus | string | null;
+    evaluated_by?: string | null;
+    evaluated_at?: string | null;
+    answered_at?: string | null;
+    response_time_seconds?: number | null;
+  }>;
+  breakdown?: Array<{
+    question_id: string;
+    question_text: string;
+    question_type: QuestionType;
+    points: number;
+    selected_answer: string;
+    selected_answer_text?: string;
+    selected_boolean?: boolean | null;
+    selected_option_ids?: string[];
+    selected_option_id?: string | null;
+    options?: any[];
+    correct_answer?: string;
+    correct_answer_text?: string;
+    correct_option_id?: string | null;
+    correct_option_ids?: string[];
+    correct_boolean?: boolean | null;
+    explanation?: string | null;
+    is_correct: boolean;
+    points_awarded: number;
+    marks_awarded?: number;
+    awarded_marks?: number | null;
+    text_answer?: string | null;
+    evaluation_status?: EvaluationStatus | string | null;
+    evaluated_by?: string | null;
+    evaluated_at?: string | null;
+    answered_at?: string | null;
+    response_time_seconds?: number | null;
   }>;
 }
 
+
+export interface AssessmentUnstartedCandidate {
+  student_id: string;
+  full_name: string;
+  roll_number?: string | null;
+  department?: string | null;
+  year_of_study?: string | number | null;
+  section?: string | null;
+}
 
 export interface AssessmentLiveHostSnapshot {
   assessment: {
@@ -937,9 +1279,17 @@ export interface AssessmentLiveHostSnapshot {
     end_time: string;
     passing_percentage: number;
     total_questions_count: number;
+    conducted_by?: string | null;
     coordinator_name?: string | null;
     coordinator_username?: string | null;
     speed_bonus_config?: SpeedBonusConfig;
+    access_mode?: 'AUTHENTICATED' | 'GUEST';
+    guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+    guest_required_fields?: Array<'full_name' | 'roll_number' | 'academic_year' | 'department' | 'section'>;
+    eligible_sections?: string[];
+    eligible_section?: string | null;
+    eligible_department?: string | null;
+    eligible_year?: string | null;
   };
   overview: {
     total_eligible: number;
@@ -953,6 +1303,7 @@ export interface AssessmentLiveHostSnapshot {
     answers_released?: boolean;
   };
   participants: AssessmentLiveParticipant[];
+  unstarted_candidates?: AssessmentUnstartedCandidate[];
   question_progress: AssessmentQuestionProgress[];
   recent_activity: AssessmentLiveEvent[];
   recent_events?: AssessmentLiveEvent[];
@@ -989,10 +1340,15 @@ export interface AssessmentReportSummary {
   total_answers_submitted: number;
   total_correct_answers: number;
   avg_accuracy_percentage: number;
+  answers_released?: boolean;
+  pass_count?: number;
+  fail_count?: number;
+  pass_rate?: number;
 }
 
 export interface AssessmentReportStudent {
   rank: number;
+  is_tied?: boolean;
   student_id: string;
   student_name: string;
   roll_number: string;
@@ -1000,6 +1356,8 @@ export interface AssessmentReportStudent {
   email?: string | null;
   attempt_id: string;
   attempt_status: AttemptStatus;
+  access_mode?: 'AUTHENTICATED' | 'GUEST';
+  guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED' | null;
   academic_score: number;
   max_score: number;
   academic_percentage: number;
@@ -1011,6 +1369,8 @@ export interface AssessmentReportStudent {
   total_response_time_seconds: number;
   started_at: string;
   submitted_at?: string | null;
+  deadline?: string | null;
+  last_activity_at?: string | null;
   is_passed: boolean;
   department?: string;
   year_of_study?: string | number;
@@ -1031,6 +1391,7 @@ export interface AssessmentReportQuestion {
   sort_order: number;
   question_text: string;
   question_type: QuestionType;
+  answer_mode?: AnswerMode;
   points: number;
   time_limit_seconds: number;
   total_responses: number;
@@ -1057,6 +1418,46 @@ export interface AssessmentReportFeedback {
   sample_comments: string[];
 }
 
+export interface AssessmentFeedbackSubmission {
+  id: string;
+  attempt_id: string;
+  student_name: string;
+  roll_number: string;
+  department: string;
+  academic_year: string;
+  section: string;
+  rating_1: number;
+  rating_2: number;
+  rating_3: number;
+  rating_4: number;
+  rating_5: number;
+  average_rating: number;
+  comments: string | null;
+  created_at: string;
+}
+
+export interface RestoreAssessmentResponse {
+  success: boolean;
+  action: string;
+  status: AssessmentStatus;
+  message: string;
+}
+
+export interface BulkDeleteQuestionsResponse {
+  success: boolean;
+  deleted_count: number;
+  remaining_count: number;
+  preserved_for_history?: boolean;
+  message: string;
+}
+
+export interface DeleteFeedbackSubmissionsResponse {
+  success: boolean;
+  deleted_count: number;
+  remaining_count: number;
+  message: string;
+}
+
 export interface AssessmentReportData {
   assessment: {
     id: string;
@@ -1076,6 +1477,14 @@ export interface AssessmentReportData {
     closed_at?: string | null;
     closed_by?: string | null;
     is_closed: boolean;
+    access_mode?: 'AUTHENTICATED' | 'GUEST';
+    guest_validation_mode?: 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+    guest_required_fields?: Array<'full_name' | 'roll_number' | 'academic_year' | 'department' | 'section'>;
+    eligible_sections?: string[];
+    eligible_section?: string | null;
+    eligible_department?: string | null;
+    eligible_year?: string | null;
+    conducted_by?: string | null;
   };
   summary: AssessmentReportSummary;
   students: AssessmentReportStudent[];
@@ -1086,10 +1495,86 @@ export interface AssessmentReportData {
 
 export interface AssessmentReportResponse {
   success: boolean;
+  is_released?: boolean;
   assessment: AssessmentReportData['assessment'];
   summary: AssessmentReportSummary;
   students: AssessmentReportStudent[];
   questions: AssessmentReportQuestion[];
   feedback: AssessmentReportFeedback | null;
   generated_at: string;
+}
+
+export interface PublicAssessmentResultBreakdownOption {
+  id: string;
+  option_text: string;
+  sort_order: number;
+  is_correct: boolean;
+}
+
+export interface PublicAssessmentResultBreakdownItem {
+  question_id: string;
+  question_number: number;
+  question_text: string;
+  question_type: QuestionType;
+  answer_mode: AnswerMode;
+  points: number;
+  marks_awarded: number;
+  points_awarded: number;
+  awarded_marks?: number | null;
+  text_answer?: string | null;
+  evaluation_status?: EvaluationStatus | null;
+  is_correct: boolean;
+  is_skipped: boolean;
+  selected_option_id?: string | null;
+  selected_option_ids?: string[] | null;
+  selected_boolean?: boolean | null;
+  selected_answer_text: string;
+  correct_answer_text: string;
+  explanation?: string | null;
+  answered_at?: string | null;
+  response_time_seconds?: number | null;
+  options: PublicAssessmentResultBreakdownOption[];
+}
+
+export interface PublicAssessmentResultLookupItem {
+  is_released: boolean;
+  assessment_id: string;
+  assessment_title: string;
+  conducted_by?: string | null;
+  duration_minutes?: number | null;
+  passing_percentage?: number | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  release_at?: string | null;
+  attempt_status: AttemptStatus;
+  started_at?: string | null;
+  submitted_at?: string | null;
+  strike_count?: number;
+  total_response_time_seconds?: number;
+  candidate_name?: string | null;
+  roll_number: string;
+  department?: string | null;
+  academic_year?: string | null;
+  section?: string | null;
+  score: number | null;
+  total_possible_points: number | null;
+  percentage: number | null;
+  is_passed: boolean | null;
+  rank: number | null;
+  is_tied: boolean;
+  total_questions?: number;
+  answered_count?: number;
+  correct_count?: number;
+  wrong_count?: number;
+  skipped_count?: number;
+  question_breakdown: PublicAssessmentResultBreakdownItem[];
+}
+
+export interface PublicAssessmentResultLookupResponse {
+  success: boolean;
+  rate_limited?: boolean;
+  retry_after_seconds?: number;
+  message?: string | null;
+  notice?: string | null;
+  results?: PublicAssessmentResultLookupItem[];
 }

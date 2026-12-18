@@ -11,7 +11,7 @@ import {
   Loader2,
   GraduationCap
 } from 'lucide-react';
-import { DEPARTMENTS, DEFAULT_COLLEGE, CollegeSelect, VALID_SECTION_LETTERS, isValidSection } from '@kits-eos/shared';
+import { DEPARTMENTS, DEFAULT_COLLEGE, CollegeSelect, VALID_SECTION_LETTERS, isValidSection, CURRENT_PRIVACY_NOTICE_VERSION, handleUppercaseInputChange } from '@kits-eos/shared';
 
 export function CompleteProfile() {
   const { user, profile, completeProfile, assignInitialSection, signOut, isLoading, isAuthTransitioning } = useAuth();
@@ -138,8 +138,8 @@ export function CompleteProfile() {
       }
     }
 
-    const finalOtherSection = cleanSection === 'OTHER' ? otherSection.trim() : null;
-    const finalOtherDepartment = department === 'OTHER' ? otherDepartment.trim() : null;
+    const finalOtherSection = cleanSection === 'OTHER' ? otherSection.trim().toUpperCase() : null;
+    const finalOtherDepartment = department === 'OTHER' ? otherDepartment.trim().toUpperCase() : null;
 
     // If existing account only missing section, assign section directly
     if (isExistingAccountMissingSection) {
@@ -212,7 +212,7 @@ export function CompleteProfile() {
     try {
       setIsSubmitting(true);
       const result = await completeProfile({
-        full_name: fullName.trim(),
+        full_name: fullName.trim().toUpperCase(),
         roll_number: rollNumber.trim().toUpperCase(),
         college: college.trim(),
         department: department.trim(),
@@ -222,7 +222,7 @@ export function CompleteProfile() {
         year_of_study: Number(yearOfStudy),
         phone: phone.trim(),
         privacy_acknowledged: true,
-        privacy_notice_version: '1.0',
+        privacy_notice_version: CURRENT_PRIVACY_NOTICE_VERSION,
       });
 
       if (!result.success) {
@@ -391,8 +391,8 @@ export function CompleteProfile() {
                   disabled={isExistingAccountMissingSection}
                   placeholder="Enter your department name"
                   value={otherDepartment}
-                  onChange={(e) => setOtherDepartment(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                  onChange={(e) => handleUppercaseInputChange(e, setOtherDepartment)}
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                 />
               </div>
             )}
@@ -431,8 +431,8 @@ export function CompleteProfile() {
                     maxLength={50}
                     placeholder="e.g. AI-1, CSBS-B, or Custom Section"
                     value={otherSection}
-                    onChange={(e) => setOtherSection(e.target.value)}
-                    className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl text-xs font-semibold text-gray-900 bg-white focus:ring-2 focus:ring-kits-blue focus:border-kits-blue"
+                    onChange={(e) => handleUppercaseInputChange(e, setOtherSection)}
+                    className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl text-xs font-semibold uppercase text-gray-900 bg-white focus:ring-2 focus:ring-kits-blue focus:border-kits-blue"
                   />
                   <p className="text-[10px] text-blue-700/80 mt-1">
                     Maximum 50 characters. This section name will be saved and displayed across internal systems.
@@ -450,10 +450,10 @@ export function CompleteProfile() {
                 type="text"
                 required
                 disabled={isExistingAccountMissingSection}
-                placeholder="e.g. John Doe"
+                placeholder="e.g. JOHN DOE"
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
+                onChange={(e) => handleUppercaseInputChange(e, setFullName)}
+                className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
                   isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''
                 }`}
               />
@@ -470,7 +470,7 @@ export function CompleteProfile() {
                   disabled={isExistingAccountMissingSection}
                   placeholder="e.g. 24JK1A1201"
                   value={rollNumber}
-                  onChange={(e) => setRollNumber(e.target.value)}
+                  onChange={(e) => handleUppercaseInputChange(e, setRollNumber)}
                   className={`w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue ${
                     isExistingAccountMissingSection ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''
                   }`}
@@ -523,7 +523,7 @@ export function CompleteProfile() {
                 <span>Privacy & Data Protection Notice</span>
               </div>
               <p className="text-[10px] text-gray-600 leading-relaxed font-normal">
-                KITS-EOS collects your academic information to manage event participation, issue verified credentials, and maintain institutional records in compliance with DPDP governance.
+                KITS-EOS collects your academic information to manage event participation, issue verified credentials, and maintain institutional records in compliance with Indian data governance standards.
               </p>
               <label className="flex items-start gap-2 pt-1 cursor-pointer">
                 <input
@@ -531,10 +531,18 @@ export function CompleteProfile() {
                   required
                   checked={privacyAcknowledged}
                   onChange={(e) => setPrivacyAcknowledged(e.target.checked)}
-                  className="mt-0.5 rounded text-kits-blue focus:ring-kits-blue border-gray-300 h-3.5 w-3.5"
+                  className="mt-0.5 rounded text-kits-blue focus:ring-kits-blue border-gray-300 h-3.5 w-3.5 cursor-pointer"
                 />
-                <span className="text-[10px] text-gray-700 font-medium">
-                  I understand and agree to the institutional data processing terms.
+                <span className="text-[10px] text-gray-700 font-medium leading-tight">
+                  I have read and agree to the institutional{' '}
+                  <a href="/privacy?tab=notice" target="_blank" rel="noopener noreferrer" className="font-bold text-kits-blue hover:underline">
+                    Privacy Notice
+                  </a>{' '}
+                  and{' '}
+                  <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-bold text-kits-red hover:underline">
+                    Terms & Conditions
+                  </a>{' '}
+                  (Version 4.0).
                 </span>
               </label>
             </div>

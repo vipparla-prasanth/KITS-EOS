@@ -33,6 +33,9 @@ import {
   GraduationCap,
   ChevronUp,
   ChevronDown,
+  Building2,
+  Eye,
+  Settings,
 } from 'lucide-react';
 import {
   assessmentService,
@@ -45,21 +48,50 @@ import {
   type Assessment,
   type AssessmentQuestion,
   type QuestionType,
+  type AnswerMode,
   type LeaderboardEntry,
   extractErrorMessage,
   ACADEMIC_YEARS,
+  ASSESSMENT_DEPARTMENTS,
+  ALL_YEARS_OPTION,
   ALL_DEPARTMENTS_OPTION,
   ALL_SECTIONS_OPTION,
   DEPARTMENTS,
   getSectionsForDepartment,
-  type AcademicYear,
+  formatElapsedTime,
+  formatDateTime12h,
+  formatMarks,
+  sumMarks,
+  matchesCohortDepartment,
+  matchesCohortYear,
+  matchesCohortSection,
+  normalizeGuestValidationMode,
+  normalizeGuestRequiredFields,
+  validateMandatorySectionSelection,
+  buildAssessmentDetailsDiff,
+  buildAssessmentScheduleDiff,
+  type GuestValidationMode,
+  type GuestIdentityField,
+  EvalixLogo,
 } from '@kits-eos/shared';
+import {
+  GuestValidationConfigPanel,
+  getAdminAccessModeLabel,
+} from '../../components/assessments/GuestValidationConfigPanel';
+import {
+  StudentAttemptInspectionModal,
+  type AttemptInspectionFallbackCandidate,
+} from '../../components/assessments/StudentAttemptInspectionModal';
 import { getCoordinatorSessionToken } from '../../utils/coordinatorSession';
 import { AssessmentDeleteModal } from '../../components/assessments/AssessmentDeleteModal';
 import { AttemptDeleteModal } from '../../components/assessments/AttemptDeleteModal';
 import { AssessmentReopenModal } from '../../components/assessments/AssessmentReopenModal';
 import { AssessmentRevisionEditorModal } from '../../components/assessments/AssessmentRevisionEditorModal';
 import { AssessmentReportView } from '../../components/assessments/AssessmentReportView';
+import { DescriptiveEvaluationWorkspace } from '../../components/assessments/DescriptiveEvaluationWorkspace';
+import { QuestionBankImportPreviewCard } from '../../components/assessments/QuestionBankImportPreviewCard';
+import { AudienceFilterBar, type AudienceFilterValues } from '../../components/assessments/AudienceFilterBar';
+import { DateTimePicker } from '../../components/ui/DateTimePicker';
 
 export function AssessmentDetails() {
   const { assessmentId } = useParams<{ assessmentId: string }>();
@@ -68,6 +100,7 @@ export function AssessmentDetails() {
 
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [questions, setQuestions] = useState<AssessmentQuestion[]>([]);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const totalQuestionsPoints = useMemo(() => (questions || []).reduce((sum, q) => sum + (Number(q.points) || 0), 0), [questions]);
   const [attempts, setAttempts] = useState<any[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -95,6 +128,14 @@ export function AssessmentDetails() {
   const [targetAttemptIdsToDelete, setTargetAttemptIdsToDelete] = useState<string[]>([]);
   const [attemptSearchQuery, setAttemptSearchQuery] = useState('');
   const [attemptStatusFilter, setAttemptStatusFilter] = useState<'ALL' | 'IN_PROGRESS' | 'SUBMITTED' | 'TERMINATED' | 'EXPIRED'>('ALL');
+  const [attemptCohortFilter, setAttemptCohortFilter] = useState<AudienceFilterValues>({
+    department: 'ALL',
+    year: 'ALL',
+    section: 'ALL',
+  });
+  const [attemptSortBy, setAttemptSortBy] = useState<
+    'START_DESC' | 'START_ASC' | 'SCORE_DESC' | 'SCORE_ASC' | 'SUBMIT_DESC' | 'DURATION_DESC' | 'DURATION_ASC'
+  >('START_DESC');
   const [attemptActionSuccess, setAttemptActionSuccess] = useState<string | null>(null);
 
   // Coordinator Assignment Modal State
@@ -109,11 +150,12 @@ export function AssessmentDetails() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'QUESTIONS' | 'QUESTION_BANK' | 'PREVIEW' | 'ATTEMPTS' | 'LEADERBOARD' | 'COORDINATOR' | 'REPORT'>('QUESTIONS');
+  const [activeTab, setActiveTab] = useState<'QUESTIONS' | 'QUESTION_BANK' | 'PREVIEW' | 'ATTEMPTS' | 'EVALUATION' | 'LEADERBOARD' | 'COORDINATOR' | 'REPORT'>('QUESTIONS');
 
   // Edit Assessment Settings State
   const [isEditSettingsOpen, setIsEditSettingsOpen] = useState(false);
   const [editTitle, setEditTitle] = useState('');
+  const [editConductedBy, setEditConductedBy] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editInstructions, setEditInstructions] = useState('');
   const [editDurationMinutes, setEditDurationMinutes] = useState(60);
@@ -126,9 +168,13 @@ export function AssessmentDetails() {
   const [editRandomizeOptions, setEditRandomizeOptions] = useState(false);
   const [editEventId, setEditEventId] = useState('');
   const [editSubEventId, setEditSubEventId] = useState('');
-  const [editEligibleYear, setEditEligibleYear] = useState<AcademicYear>('1st Year');
+  const [editEligibleYear, setEditEligibleYear] = useState<string>('1st Year');
   const [editEligibleDepartment, setEditEligibleDepartment] = useState<string>(ALL_DEPARTMENTS_OPTION);
   const [editEligibleSection, setEditEligibleSection] = useState<string>(ALL_SECTIONS_OPTION);
+  const [editEligibleSections, setEditEligibleSections] = useState<string[]>([]);
+  const [editAccessMode, setEditAccessMode] = useState<'AUTHENTICATED' | 'GUEST'>('AUTHENTICATED');
+  const [editGuestValidationMode, setEditGuestValidationMode] = useState<GuestValidationMode>('OPEN_GUEST');
+  const [editGuestRequiredFields, setEditGuestRequiredFields] = useState<GuestIdentityField[]>(['full_name']);
   const [eventsList, setEventsList] = useState<Array<{ id: string; name: string }>>([]);
   const [subEventsList, setSubEventsList] = useState<Array<{ id: string; name: string; event_id: string }>>([]);
   const [editSettingsError, setEditSettingsError] = useState<string | null>(null);
@@ -147,6 +193,7 @@ export function AssessmentDetails() {
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [questionText, setQuestionText] = useState('');
   const [questionType, setQuestionType] = useState<QuestionType>('MCQ');
+  const [answerMode, setAnswerMode] = useState<AnswerMode>('SINGLE');
   const [points, setPoints] = useState<number>(5);
   const [options, setOptions] = useState<Array<{ option_text: string; is_correct: boolean }>>([
     { option_text: '', is_correct: true },
@@ -162,6 +209,9 @@ export function AssessmentDetails() {
   const [selectedAttemptForViolations, setSelectedAttemptForViolations] = useState<any | null>(null);
   const [violationsList, setViolationsList] = useState<any[]>([]);
   const [loadingViolations, setLoadingViolations] = useState(false);
+
+  // Detailed Answer / Attempt Inspection Modal State
+  const [inspectAttempt, setInspectAttempt] = useState<AttemptInspectionFallbackCandidate | null>(null);
 
   const loadData = async () => {
     if (!assessmentId) return;
@@ -274,22 +324,108 @@ export function AssessmentDetails() {
     }
   }, [activeTab, assessmentId]);
 
-  // Filtered attempts based on search and status
+  const hasDescriptiveQuestions = useMemo(
+    () => questions.some((q) => q.question_type === 'DESCRIPTIVE'),
+    [questions]
+  );
+
+  // Attempt monitoring summary metrics
+  const attemptMetrics = useMemo(() => {
+    const total = attempts.length;
+    const inProgress = attempts.filter((a) => a.status === 'IN_PROGRESS').length;
+    const submitted = attempts.filter((a) => a.status === 'SUBMITTED').length;
+    const expiredOrTerminated = attempts.filter((a) => a.status === 'EXPIRED' || a.status === 'TERMINATED').length;
+    const submittedList = attempts.filter((a) => a.status === 'SUBMITTED' && a.score !== null && a.score !== undefined);
+
+    let avgScore = '—';
+    let highestScore = '—';
+    let lowestScore = '—';
+    let avgDuration = '—';
+
+    if (submittedList.length > 0) {
+      const scores = submittedList.map((a) => Number(a.score) || 0);
+      const totalScore = sumMarks(scores);
+      avgScore = formatMarks(Math.round((totalScore / submittedList.length) * 100) / 100);
+      highestScore = formatMarks(Math.max(...scores));
+      lowestScore = formatMarks(Math.min(...scores));
+
+      const validDurations = submittedList
+        .map((a) => Number(a.total_response_time_seconds) || 0)
+        .filter((d) => d > 0);
+      if (validDurations.length > 0) {
+        const avgSec = Math.round(validDurations.reduce((sum, d) => sum + d, 0) / validDurations.length);
+        avgDuration = formatElapsedTime(avgSec);
+      }
+    }
+
+    return {
+      total,
+      inProgress,
+      submitted,
+      expiredOrTerminated,
+      avgScore,
+      highestScore,
+      lowestScore,
+      avgDuration,
+    };
+  }, [attempts]);
+
+  // Filtered and sorted attempts based on search, status, department, and sort criteria
   const filteredAttempts = useMemo(() => {
-    return attempts.filter((att) => {
+    const filtered = attempts.filter((att) => {
       const q = attemptSearchQuery.trim().toLowerCase();
       const matchesSearch =
         q === '' ||
         (att.student_name && att.student_name.toLowerCase().includes(q)) ||
         (att.roll_number && att.roll_number.toLowerCase().includes(q)) ||
+        (att.student_id && att.student_id.toLowerCase().includes(q)) ||
         (att.college_name && att.college_name.toLowerCase().includes(q)) ||
         (att.students?.full_name && att.students.full_name.toLowerCase().includes(q)) ||
-        (att.students?.roll_number && att.students.roll_number.toLowerCase().includes(q));
+        (att.students?.roll_number && att.students.roll_number.toLowerCase().includes(q)) ||
+        (att.students?.email && att.students.email.toLowerCase().includes(q));
 
       const matchesStatus = attemptStatusFilter === 'ALL' || att.status === attemptStatusFilter;
-      return matchesSearch && matchesStatus;
+
+      const attDept = att.department || att.guest_department || att.students?.department;
+      const attYear = att.academic_year || att.year_of_study || att.students?.year_of_study;
+      const attSec = att.section || att.guest_section || att.students?.section;
+
+      const matchesDept = matchesCohortDepartment(attDept, attemptCohortFilter.department);
+      const matchesYear = matchesCohortYear(attYear, attemptCohortFilter.year);
+      const matchesSec = matchesCohortSection(attSec, attemptCohortFilter.section);
+
+      return matchesSearch && matchesStatus && matchesDept && matchesYear && matchesSec;
     });
-  }, [attempts, attemptSearchQuery, attemptStatusFilter]);
+
+    return filtered.sort((a, b) => {
+      if (attemptSortBy === 'SCORE_DESC') {
+        return (Number(b.score) || 0) - (Number(a.score) || 0);
+      }
+      if (attemptSortBy === 'SCORE_ASC') {
+        return (Number(a.score) || 0) - (Number(b.score) || 0);
+      }
+      if (attemptSortBy === 'START_ASC') {
+        const timeA = a.started_at ? new Date(a.started_at).getTime() : 0;
+        const timeB = b.started_at ? new Date(b.started_at).getTime() : 0;
+        return timeA - timeB;
+      }
+      if (attemptSortBy === 'SUBMIT_DESC') {
+        const timeA = a.submitted_at ? new Date(a.submitted_at).getTime() : 0;
+        const timeB = b.submitted_at ? new Date(b.submitted_at).getTime() : 0;
+        return timeB - timeA;
+      }
+      if (attemptSortBy === 'DURATION_DESC') {
+        return (Number(b.total_response_time_seconds) || 0) - (Number(a.total_response_time_seconds) || 0);
+      }
+      if (attemptSortBy === 'DURATION_ASC') {
+        return (Number(a.total_response_time_seconds) || 0) - (Number(b.total_response_time_seconds) || 0);
+      }
+      // Default: START_DESC
+      const timeA = a.started_at ? new Date(a.started_at).getTime() : 0;
+      const timeB = b.started_at ? new Date(b.started_at).getTime() : 0;
+      return timeB - timeA;
+    });
+  }, [attempts, attemptSearchQuery, attemptStatusFilter, attemptCohortFilter, attemptSortBy]);
 
   // Selection actions
   const toggleSelectAttempt = (id: string) => {
@@ -460,21 +596,29 @@ export function AssessmentDetails() {
   const openEditSettingsModal = () => {
     if (!assessment) return;
     setEditTitle(assessment.title || '');
+    setEditConductedBy(assessment.conducted_by || '');
     setEditDescription(assessment.description || '');
     setEditInstructions(assessment.instructions || '');
     setEditDurationMinutes(assessment.duration_minutes || 60);
     setEditTotalQuestionsCount(assessment.total_questions_count || Math.max(questions.length, 10));
     setEditPassingPercentage(assessment.passing_percentage || 40);
-    setEditStartTime(assessment.start_time ? new Date(assessment.start_time).toISOString().slice(0, 16) : '');
-    setEditEndTime(assessment.end_time ? new Date(assessment.end_time).toISOString().slice(0, 16) : '');
+    setEditStartTime(assessment.start_time || '');
+    setEditEndTime(assessment.end_time || '');
     setEditIncludeGlobal(Boolean(assessment.include_in_global_leaderboard));
     setEditRandomizeQuestions(Boolean(assessment.randomize_questions));
     setEditRandomizeOptions(Boolean(assessment.randomize_options));
     setEditEventId(assessment.event_id || '');
     setEditSubEventId(assessment.sub_event_id || '');
-    setEditEligibleYear((assessment.eligible_year as AcademicYear) || '1st Year');
+    setEditEligibleYear(assessment.eligible_year || '1st Year');
     setEditEligibleDepartment(assessment.eligible_department || ALL_DEPARTMENTS_OPTION);
     setEditEligibleSection(assessment.eligible_section || ALL_SECTIONS_OPTION);
+    setEditEligibleSections(Array.isArray(assessment.eligible_sections) ? assessment.eligible_sections : []);
+    setEditAccessMode(assessment.access_mode || 'AUTHENTICATED');
+    const resolvedValidationMode = normalizeGuestValidationMode(assessment.guest_validation_mode);
+    setEditGuestValidationMode(resolvedValidationMode);
+    setEditGuestRequiredFields(
+      normalizeGuestRequiredFields(assessment.guest_required_fields, resolvedValidationMode)
+    );
     setEditSettingsError(null);
     setIsEditSettingsOpen(true);
   };
@@ -532,17 +676,20 @@ export function AssessmentDetails() {
       return;
     }
 
-    setActionLoading(true);
-    try {
-      const { error: err } = await assessmentService.updateAssessment(assessment.id, {
+    const sectionValidation = validateMandatorySectionSelection(editEligibleSections, editEligibleSection);
+    if (!sectionValidation.valid) {
+      setEditSettingsError(sectionValidation.error || 'Section eligibility selection is required.');
+      return;
+    }
+
+    const detailsDiff = buildAssessmentDetailsDiff(
+      {
         title: editTitle.trim(),
         description: editDescription.trim(),
         instructions: editInstructions.trim(),
         duration_minutes: editDurationMinutes,
         total_questions_count: editTotalQuestionsCount,
         passing_percentage: editPassingPercentage,
-        start_time: start.toISOString(),
-        end_time: end.toISOString(),
         include_in_global_leaderboard: editIncludeGlobal,
         randomize_questions: editRandomizeQuestions,
         randomize_options: editRandomizeOptions,
@@ -550,10 +697,69 @@ export function AssessmentDetails() {
         sub_event_id: editSubEventId || null,
         eligible_year: editEligibleYear,
         eligible_department: editEligibleDepartment,
-        eligible_section: editEligibleSection,
-      });
+        eligible_section: sectionValidation.eligibleSectionLabel,
+        eligible_sections: sectionValidation.normalizedSections,
+        access_mode: editAccessMode,
+        guest_validation_mode: editGuestValidationMode,
+        guest_required_fields: normalizeGuestRequiredFields(
+          editGuestRequiredFields,
+          editGuestValidationMode
+        ),
+        conducted_by: editConductedBy.trim() || null,
+      },
+      assessment
+    );
 
-      if (err) throw err;
+    const scheduleDiff = buildAssessmentScheduleDiff(
+      start.toISOString(),
+      end.toISOString(),
+      assessment.start_time,
+      assessment.end_time
+    );
+
+    if (!detailsDiff.changed && !scheduleDiff.changed) {
+      setIsEditSettingsOpen(false);
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      // 1. Update non-schedule assessment configuration fields only if changed
+      if (detailsDiff.changed) {
+        const { error: err } = await assessmentService.updateAssessmentDetails(
+          assessment.id,
+          detailsDiff.patch
+        );
+        if (err) throw err;
+      }
+
+      // 2. Log section/audience change to eligibility audit table if audience scope changed
+      const audienceScopeDiffer =
+        detailsDiff.sectionsDiffer ||
+        'eligible_year' in detailsDiff.patch ||
+        'eligible_department' in detailsDiff.patch;
+
+      if (audienceScopeDiffer) {
+        const { error: secErr } = await assessmentService.adminUpdateAssessmentSections(
+          assessment.id,
+          sectionValidation.normalizedSections,
+          editEligibleYear,
+          editEligibleDepartment,
+          'Updated from assessment settings modal',
+          getCoordinatorSessionToken() || undefined
+        );
+        if (secErr) throw secErr;
+      }
+
+      // 3. Update schedule timestamps ONLY when start_time and/or end_time was explicitly changed
+      if (scheduleDiff.changed) {
+        const { error: schedErr } = await assessmentService.updateAssessmentSchedule(
+          assessment.id,
+          scheduleDiff.patch
+        );
+        if (schedErr) throw schedErr;
+      }
+
       setIsEditSettingsOpen(false);
       await loadData();
     } catch (err: any) {
@@ -626,11 +832,12 @@ export function AssessmentDetails() {
 
   const handleArchive = async () => {
     if (!assessment) return;
-    if (!window.confirm('Archive this assessment?')) return;
+    if (!window.confirm('Archive this assessment? This will safely archive it while preserving all student records.')) return;
 
     setActionLoading(true);
     try {
-      const { error: err } = await assessmentService.archiveAssessment(assessment.id);
+      const token = getCoordinatorSessionToken();
+      const { error: err } = await assessmentService.archiveAssessment(assessment.id, token);
       if (err) throw err;
       await loadData();
     } catch (err: any) {
@@ -645,6 +852,7 @@ export function AssessmentDetails() {
     setEditingQuestionId(null);
     setQuestionText('');
     setQuestionType('MCQ');
+    setAnswerMode('SINGLE');
     setPoints(5);
     setOptions([
       { option_text: '', is_correct: true },
@@ -662,6 +870,7 @@ export function AssessmentDetails() {
     setEditingQuestionId(q.id);
     setQuestionText(q.question_text);
     setQuestionType(q.question_type);
+    setAnswerMode(q.answer_mode || 'SINGLE');
     setPoints(q.points);
     if (q.question_type === 'MCQ' && q.options && q.options.length > 0) {
       setOptions(q.options.map((o) => ({ option_text: o.option_text, is_correct: Boolean(o.is_correct) })));
@@ -707,9 +916,16 @@ export function AssessmentDetails() {
       }
 
       const correctCount = options.filter((o) => o.is_correct).length;
-      if (correctCount < 1) {
-        setModalError('Please mark at least one option as the correct answer.');
-        return;
+      if (answerMode === 'MULTIPLE') {
+        if (correctCount < 2) {
+          setModalError('Multiple-answer MCQ must have at least two correct options marked.');
+          return;
+        }
+      } else {
+        if (correctCount !== 1) {
+          setModalError('Single-answer MCQ must have exactly one correct option marked.');
+          return;
+        }
       }
     }
 
@@ -720,9 +936,11 @@ export function AssessmentDetails() {
         question_id: editingQuestionId,
         question_text: questionText.trim(),
         question_type: questionType,
+        answer_mode: questionType === 'MCQ' ? answerMode : undefined,
         points: points,
         time_limit_seconds: 60,
         is_manual_timer: false,
+        explanation: explanation.trim() || null,
         options: questionType === 'MCQ' ? options : undefined,
         correct_boolean: questionType === 'TRUE_FALSE' ? correctBoolean : undefined,
       });
@@ -739,17 +957,60 @@ export function AssessmentDetails() {
   };
 
   const handleDeleteQuestion = async (questionId: string) => {
+    if (!assessment) return;
     if (!window.confirm('Delete this question?')) return;
     setActionLoading(true);
+    setError(null);
     try {
-      const { error: err } = await assessmentService.deleteQuestion(questionId);
+      const { error: err } = await assessmentService.bulkDeleteQuestions(assessment.id, [questionId]);
       if (err) throw err;
+      setSelectedQuestionIds((prev) => prev.filter((id) => id !== questionId));
       await loadData();
     } catch (err: any) {
       setError(err.message || 'Failed to delete question.');
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleBulkDeleteQuestions = async () => {
+    if (!assessment || selectedQuestionIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Are you sure you want to delete ${selectedQuestionIds.length} selected question(s)?`
+      )
+    ) {
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    try {
+      const { error: err } = await assessmentService.bulkDeleteQuestions(
+        assessment.id,
+        selectedQuestionIds
+      );
+      if (err) throw err;
+      setSelectedQuestionIds([]);
+      await loadData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete selected questions.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const toggleSelectAllQuestions = () => {
+    if (selectedQuestionIds.length === questions.length) {
+      setSelectedQuestionIds([]);
+    } else {
+      setSelectedQuestionIds(questions.map((q) => q.id));
+    }
+  };
+
+  const toggleSelectQuestion = (qId: string) => {
+    setSelectedQuestionIds((prev) =>
+      prev.includes(qId) ? prev.filter((id) => id !== qId) : [...prev, qId]
+    );
   };
 
   const handleMoveQuestion = async (index: number, direction: 'UP' | 'DOWN') => {
@@ -791,11 +1052,58 @@ export function AssessmentDetails() {
 
   if (loading && !assessment) {
     return (
-      <div className="py-24 text-center">
-        <div className="animate-spin rounded-full h-10 w-10 border-3 border-kits-red border-t-transparent mx-auto" />
-        <p className="mt-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">
-          Loading assessment command center...
-        </p>
+      <div className="space-y-6 max-w-7xl mx-auto pb-16 font-sans motion-safe:animate-pulse" role="status" aria-busy="true">
+        {/* Breadcrumb / Top Bar Skeleton */}
+        <div className="flex items-center justify-between">
+          <div className="h-9 w-32 bg-gray-200 rounded-xl" />
+          <div className="flex gap-2">
+            <div className="h-9 w-24 bg-gray-200 rounded-xl" />
+            <div className="h-9 w-28 bg-gray-200 rounded-xl" />
+          </div>
+        </div>
+
+        {/* Command Center Hero Banner Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-6 sm:p-8 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-2">
+              <div className="h-5 w-28 bg-gray-200 rounded-md" />
+              <div className="h-8 w-72 bg-gray-200 rounded-lg" />
+              <div className="h-4 w-96 bg-gray-100 rounded" />
+            </div>
+            <div className="flex gap-2">
+              <div className="h-10 w-28 bg-gray-200 rounded-xl" />
+              <div className="h-10 w-32 bg-gray-200 rounded-xl" />
+            </div>
+          </div>
+        </div>
+
+        {/* 4 Stat Cards Skeleton */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs space-y-2">
+              <div className="h-3 w-20 bg-gray-100 rounded" />
+              <div className="h-7 w-16 bg-gray-200 rounded-lg" />
+            </div>
+          ))}
+        </div>
+
+        {/* Tabs Bar Skeleton */}
+        <div className="flex gap-2 border-b border-gray-200 pb-3">
+          <div className="h-9 w-28 bg-gray-200 rounded-xl" />
+          <div className="h-9 w-28 bg-gray-100 rounded-xl" />
+          <div className="h-9 w-28 bg-gray-100 rounded-xl" />
+          <div className="h-9 w-36 bg-gray-100 rounded-xl" />
+        </div>
+
+        {/* Content Body Skeleton */}
+        <div className="bg-white rounded-3xl border border-gray-200/90 p-6 shadow-2xs space-y-4">
+          <div className="h-10 w-64 bg-gray-100 rounded-xl" />
+          <div className="space-y-3 pt-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-16 bg-gray-50 rounded-2xl" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -825,6 +1133,7 @@ export function AssessmentDetails() {
           >
             <ArrowLeft className="w-5 h-5" />
           </Link>
+          <EvalixLogo size="md" variant="emblem" shape="rounded" bordered className="shrink-0 mt-0.5" />
           <div>
             <div className="flex items-center space-x-2 flex-wrap gap-y-1">
               <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{assessment.title}</h1>
@@ -854,6 +1163,34 @@ export function AssessmentDetails() {
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-50 text-purple-700 border border-purple-200">
                   <Trophy className="w-3 h-3 mr-1" />
                   Global Leaderboard
+                </span>
+              )}
+              {assessment.conducted_by && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 border border-gray-200" title="Organizing Authority">
+                  <Building2 className="w-3 h-3 mr-1 text-gray-500" />
+                  {assessment.conducted_by}
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                  assessment.access_mode === 'GUEST'
+                    ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                }`}
+                title={
+                  assessment.access_mode === 'GUEST'
+                    ? normalizeGuestValidationMode(assessment.guest_validation_mode) === 'ROSTER_VALIDATED'
+                      ? 'Guest / Public mode — roster validated (no login required)'
+                      : 'Guest / Public mode — open account-free participation'
+                    : 'Authenticated mode — student login'
+                }
+              >
+                <GraduationCap className="w-3 h-3 mr-1" />
+                {getAdminAccessModeLabel(assessment.access_mode, assessment.guest_validation_mode)}
+              </span>
+              {Array.isArray(assessment.eligible_sections) && assessment.eligible_sections.length > 0 && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 border border-gray-200">
+                  Sec: {assessment.eligible_sections.join(', ')}
                 </span>
               )}
             </div>
@@ -886,29 +1223,15 @@ export function AssessmentDetails() {
             <span>Report & Analytics</span>
           </button>
 
-          {/* Edit Assessment Action (Revision Editor) */}
-          <button
-            onClick={() => setIsRevisionEditorOpen(true)}
-            disabled={actionLoading}
-            className="inline-flex items-center px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 cursor-pointer disabled:opacity-50"
-            title="Edit Assessment and Prepare Revision"
-          >
-            <Edit2 className="w-3.5 h-3.5 text-amber-600" />
-            <span>Edit Assessment</span>
-            {assessment.has_draft_revision && (
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" title="Draft revision pending" />
-            )}
-          </button>
-
-          {/* Edit Settings Action (Settings & Eligibility) */}
+          {/* Assessment Settings Action (Gear Button) */}
           <button
             onClick={openEditSettingsModal}
             disabled={actionLoading}
-            className="inline-flex items-center px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50"
-            title="Edit Assessment Settings & Audience Eligibility"
+            className="inline-flex items-center px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold rounded-xl transition shadow-sm space-x-1.5 disabled:opacity-50 cursor-pointer"
+            title="Edit Assessment Settings & Audience Configuration"
           >
-            <Edit2 className="w-3.5 h-3.5" />
-            <span>Edit Settings</span>
+            <Settings className="w-3.5 h-3.5 text-gray-600" />
+            <span>Settings</span>
           </button>
 
           {isDraft && (
@@ -1039,7 +1362,16 @@ export function AssessmentDetails() {
       )}
 
       {/* Schedule & Eligibility Summary Banner */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm text-xs">
+      <div className={`grid grid-cols-2 ${assessment.conducted_by ? 'md:grid-cols-6' : 'md:grid-cols-5'} gap-4 bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm text-xs`}>
+        {assessment.conducted_by && (
+          <div>
+            <span className="text-gray-400 font-medium">Conducted By:</span>
+            <p className="font-bold text-gray-800 text-sm flex items-center gap-1 truncate" title={assessment.conducted_by}>
+              <Building2 className="w-3.5 h-3.5 flex-shrink-0 text-gray-500" />
+              <span className="truncate">{assessment.conducted_by}</span>
+            </p>
+          </div>
+        )}
         <div>
           <span className="text-gray-400 font-medium">Duration:</span>
           <p className="font-bold text-gray-800 text-sm">{assessment.duration_minutes} Minutes</p>
@@ -1047,7 +1379,7 @@ export function AssessmentDetails() {
         <div>
           <span className="text-gray-400 font-medium">Window:</span>
           <p className="font-bold text-gray-800 text-sm">
-            {new Date(assessment.start_time).toLocaleDateString()} — {new Date(assessment.end_time).toLocaleDateString()}
+            {formatDateTime12h(assessment.start_time)} — {formatDateTime12h(assessment.end_time)}
           </p>
         </div>
         <div>
@@ -1059,13 +1391,31 @@ export function AssessmentDetails() {
           <p className="font-bold text-gray-800 text-sm">{questions?.length ?? 0} Registered</p>
         </div>
         <div>
+          <span className="text-gray-400 font-medium">Access Mode:</span>
+          <p className="mt-0.5">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                assessment.access_mode === 'GUEST'
+                  ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              }`}
+            >
+              {getAdminAccessModeLabel(assessment.access_mode, assessment.guest_validation_mode)}
+            </span>
+          </p>
+        </div>
+        <div>
           <span className="text-gray-400 font-medium">Eligible Audience:</span>
           <p className="font-bold text-kits-red text-sm flex items-center gap-1">
             <GraduationCap className="w-3.5 h-3.5 flex-shrink-0" />
             <span>
               {assessment.eligible_year || '1st Year'}
               {assessment.eligible_department && assessment.eligible_department !== ALL_DEPARTMENTS_OPTION ? ` • ${assessment.eligible_department}` : ''}
-              {assessment.eligible_section && assessment.eligible_section !== ALL_SECTIONS_OPTION ? ` (Sec ${assessment.eligible_section})` : ''}
+              {Array.isArray(assessment.eligible_sections) && assessment.eligible_sections.length > 0
+                ? ` (${assessment.eligible_sections.join(', ')})`
+                : assessment.eligible_section && assessment.eligible_section !== ALL_SECTIONS_OPTION
+                  ? ` (${assessment.eligible_section})`
+                  : ''}
             </span>
           </p>
         </div>
@@ -1103,6 +1453,18 @@ export function AssessmentDetails() {
         >
           Attempts & Proctoring Audit
         </button>
+        {hasDescriptiveQuestions && (
+          <button
+            onClick={() => setActiveTab('EVALUATION')}
+            className={`pb-3 text-xs font-bold uppercase tracking-wider transition border-b-2 ${
+              activeTab === 'EVALUATION'
+                ? 'border-kits-red text-kits-red'
+                : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            Descriptive Evaluation
+          </button>
+        )}
         <button
           onClick={() => setActiveTab('LEADERBOARD')}
           className={`pb-3 text-xs font-bold uppercase tracking-wider transition border-b-2 ${
@@ -1218,7 +1580,7 @@ export function AssessmentDetails() {
               <Layers className="w-10 h-10 text-gray-300 mx-auto" />
               <h3 className="text-sm font-bold text-gray-800 mt-2">No Questions Created Yet</h3>
               <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-                Author MCQ or True/False questions. Ensure each question has a positive point value and accurate answer key.
+                Author MCQ, True/False, or Descriptive questions. Ensure each question has positive marks or maximum marks configured.
               </p>
               {isDraft && (
                 <button
@@ -1231,21 +1593,62 @@ export function AssessmentDetails() {
             </div>
           ) : (
             <div className="space-y-4">
+              {isDraft && questions.length > 0 && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-gray-50 border border-gray-200/90 rounded-2xl p-3">
+                  <label className="flex items-center space-x-2.5 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={selectedQuestionIds.length > 0 && selectedQuestionIds.length === questions.length}
+                      onChange={toggleSelectAllQuestions}
+                      className="w-4 h-4 rounded border-gray-300 text-kits-red focus:ring-kits-red cursor-pointer"
+                    />
+                    <span>Select All Questions ({questions.length})</span>
+                  </label>
+
+                  {selectedQuestionIds.length > 0 && (
+                    <div className="flex items-center space-x-3">
+                      <span className="text-xs font-bold text-gray-600">
+                        {selectedQuestionIds.length} of {questions.length} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleBulkDeleteQuestions}
+                        disabled={actionLoading}
+                        className="inline-flex items-center px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-2xs space-x-1.5 cursor-pointer disabled:opacity-50"
+                        title="Delete selected questions"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Selected ({selectedQuestionIds.length})</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {questions.map((q, idx) => (
                 <div
                   key={q.id}
-                  className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-sm space-y-3"
+                  className={`bg-white rounded-2xl border ${selectedQuestionIds.includes(q.id) ? 'border-red-400 ring-2 ring-red-100' : 'border-gray-200/80'} p-5 shadow-sm space-y-3 transition`}
                 >
                   <div className="flex justify-between items-start gap-4">
                     <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                      {isDraft && (
+                        <input
+                          type="checkbox"
+                          checked={selectedQuestionIds.includes(q.id)}
+                          onChange={() => toggleSelectQuestion(q.id)}
+                          className="w-4 h-4 rounded border-gray-300 text-kits-red focus:ring-kits-red cursor-pointer mr-1"
+                          title={`Select question ${idx + 1}`}
+                        />
+                      )}
                       <span className="w-7 h-7 rounded-lg bg-gray-100 font-bold text-xs text-gray-700 flex items-center justify-center">
                         Q{idx + 1}
                       </span>
                       <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-                        {q.question_type}
+                        {q.question_type === 'MCQ' && q.answer_mode === 'MULTIPLE' ? 'MCQ (MULTIPLE)' : q.question_type}
                       </span>
                       <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {q.points} Points
+                        {q.question_type === 'DESCRIPTIVE' ? `Max Marks: ${q.points}` : `${q.points} Points`}
                       </span>
                     </div>
 
@@ -1286,6 +1689,16 @@ export function AssessmentDetails() {
                   </div>
 
                   <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap">{q.question_text}</p>
+
+                  {/* Descriptive Display */}
+                  {q.question_type === 'DESCRIPTIVE' && (
+                    <div className="pt-2">
+                      <div className="p-3 rounded-xl bg-purple-50/60 border border-purple-200 text-xs text-purple-900 flex items-center justify-between">
+                        <span>Descriptive Answer (Requires manual evaluation by Coordinator)</span>
+                        <span className="font-bold">Max Marks: {q.points}</span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Options Display */}
                   {q.question_type === 'MCQ' && q.options && (
@@ -1361,9 +1774,11 @@ export function AssessmentDetails() {
               <div key={q.id} className="p-4 bg-gray-50/70 rounded-xl border border-gray-200 space-y-3">
                 <div className="flex justify-between items-center text-xs text-gray-400">
                   <span className="font-bold text-gray-700">Question {idx + 1} of {questions?.length ?? 0}</span>
-                  <span>{q.points} Points</span>
+                  <span>
+                    {q.question_type === 'DESCRIPTIVE' ? `Max Marks: ${q.points}` : `${q.points} Points`}
+                  </span>
                 </div>
-                <p className="text-sm font-semibold text-gray-900">{q.question_text}</p>
+                <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap">{q.question_text}</p>
 
                 {q.question_type === 'MCQ' && (
                   <div className="space-y-2">
@@ -1389,6 +1804,17 @@ export function AssessmentDetails() {
                       <input type="radio" name={`preview-q-${q.id}`} className="mr-2 text-kits-red focus:ring-kits-red/20" />
                       FALSE
                     </label>
+                  </div>
+                )}
+
+                {q.question_type === 'DESCRIPTIVE' && (
+                  <div className="pt-1">
+                    <textarea
+                      disabled
+                      rows={3}
+                      placeholder={`Descriptive answer area (Max Marks: ${q.points}) — students enter a free-form written response.`}
+                      className="w-full p-3 bg-white border border-dashed border-purple-300 rounded-xl text-xs text-gray-500 resize-none"
+                    />
                   </div>
                 )}
               </div>
@@ -1443,15 +1869,59 @@ export function AssessmentDetails() {
             </div>
           )}
 
+          {/* Summary Metric Dashboard */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+            <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-gray-400 block truncate">Total Attempts</span>
+              <span className="text-lg font-black text-[#003366] font-mono mt-0.5 block">{attemptMetrics.total}</span>
+              <span className="text-[9px] text-gray-500 block truncate">Recorded</span>
+            </div>
+            <div className="p-3 bg-blue-50/60 rounded-2xl border border-blue-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-blue-600 block truncate">In Progress</span>
+              <span className="text-lg font-black text-blue-700 font-mono mt-0.5 block">{attemptMetrics.inProgress}</span>
+              <span className="text-[9px] text-blue-500 block truncate">Active sessions</span>
+            </div>
+            <div className="p-3 bg-emerald-50/60 rounded-2xl border border-emerald-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-emerald-600 block truncate">Submitted</span>
+              <span className="text-lg font-black text-emerald-700 font-mono mt-0.5 block">{attemptMetrics.submitted}</span>
+              <span className="text-[9px] text-emerald-500 block truncate">Completed</span>
+            </div>
+            <div className="p-3 bg-amber-50/60 rounded-2xl border border-amber-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-amber-600 block truncate">Expired / Term.</span>
+              <span className="text-lg font-black text-amber-700 font-mono mt-0.5 block">{attemptMetrics.expiredOrTerminated}</span>
+              <span className="text-[9px] text-amber-500 block truncate">Concluded</span>
+            </div>
+            <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-gray-400 block truncate">Avg Score</span>
+              <span className="text-lg font-black text-gray-900 font-mono mt-0.5 block">{attemptMetrics.avgScore}</span>
+              <span className="text-[9px] text-gray-500 block truncate">Submitted pts</span>
+            </div>
+            <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-gray-400 block truncate">Highest</span>
+              <span className="text-lg font-black text-emerald-600 font-mono mt-0.5 block">{attemptMetrics.highestScore}</span>
+              <span className="text-[9px] text-gray-500 block truncate">Top mark</span>
+            </div>
+            <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-gray-400 block truncate">Lowest</span>
+              <span className="text-lg font-black text-red-600 font-mono mt-0.5 block">{attemptMetrics.lowestScore}</span>
+              <span className="text-[9px] text-gray-500 block truncate">Min mark</span>
+            </div>
+            <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-100 text-center">
+              <span className="text-[10px] font-bold uppercase text-gray-400 block truncate">Avg Duration</span>
+              <span className="text-sm font-black text-gray-900 font-mono mt-1 block truncate">{attemptMetrics.avgDuration}</span>
+              <span className="text-[9px] text-gray-500 block truncate">Time spent</span>
+            </div>
+          </div>
+
           {/* Search, Filter, and Bulk Action Ribbon */}
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 pt-1">
-            <div className="flex items-center space-x-3 flex-1 flex-wrap sm:flex-nowrap">
+            <div className="flex items-center space-x-3 flex-1 flex-wrap">
               {/* Search */}
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type="text"
-                  placeholder="Search by student name, roll number, or college..."
+                  placeholder="Search by student name, roll number, ID, or college..."
                   value={attemptSearchQuery}
                   onChange={(e) => setAttemptSearchQuery(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#003366]/20 focus:border-[#003366]"
@@ -1459,7 +1929,7 @@ export function AssessmentDetails() {
               </div>
 
               {/* Status Filter */}
-              <div className="relative w-auto min-w-[140px]">
+              <div className="relative w-auto min-w-[130px]">
                 <select
                   value={attemptStatusFilter}
                   onChange={(e) => setAttemptStatusFilter(e.target.value as any)}
@@ -1472,7 +1942,40 @@ export function AssessmentDetails() {
                   <option value="EXPIRED">Expired</option>
                 </select>
               </div>
+
+              {/* Sort By Dropdown */}
+              <div className="relative w-auto min-w-[150px]">
+                <select
+                  value={attemptSortBy}
+                  onChange={(e) => setAttemptSortBy(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#003366]/20 focus:border-[#003366]"
+                >
+                  <option value="START_DESC">Start Time: Newest</option>
+                  <option value="START_ASC">Start Time: Oldest</option>
+                  <option value="SCORE_DESC">Score: High to Low</option>
+                  <option value="SCORE_ASC">Score: Low to High</option>
+                  <option value="SUBMIT_DESC">Submit Time: Newest</option>
+                  <option value="DURATION_DESC">Duration: Longest</option>
+                  <option value="DURATION_ASC">Duration: Shortest</option>
+                </select>
+              </div>
             </div>
+
+            {/* Dynamic Audience Filters for Attempts (Phase 5) */}
+            <AudienceFilterBar
+              values={attemptCohortFilter}
+              onChange={setAttemptCohortFilter}
+              onReset={() => {
+                setAttemptCohortFilter({ department: 'ALL', year: 'ALL', section: 'ALL' });
+                setAttemptSearchQuery('');
+                setAttemptStatusFilter('ALL');
+              }}
+              data={attempts}
+              departmentsList={[...ASSESSMENT_DEPARTMENTS]}
+              totalFilteredCount={filteredAttempts.length}
+              totalCount={attempts.length}
+              compact
+            />
 
             {/* Bulk Action Controls */}
             {selectedAttemptIds.length > 0 && (
@@ -1533,6 +2036,7 @@ export function AssessmentDetails() {
                     </th>
                     <th className="py-3 px-4">Student Candidate</th>
                     <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Progress</th>
                     <th className="py-3 px-3">Score</th>
                     <th className="py-3 px-3">Timing</th>
                     <th className="py-3 px-3">Strikes</th>
@@ -1566,15 +2070,31 @@ export function AssessmentDetails() {
 
                         {/* Student Details */}
                         <td className="py-3 px-4">
-                          <div className="font-bold text-gray-900">
-                            {att.student_name || att.students?.full_name || att.users?.email || 'Anonymous Student'}
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span className="font-bold text-gray-900">
+                              {att.student_name || att.students?.full_name || att.users?.email || 'Anonymous Student'}
+                            </span>
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                att.access_mode === 'GUEST'
+                                  ? 'bg-blue-50 text-[#003366] border border-blue-200'
+                                  : 'bg-gray-100 text-gray-600'
+                              }`}
+                            >
+                              {getAdminAccessModeLabel(att.access_mode || assessment?.access_mode, att.guest_validation_mode)}
+                            </span>
                           </div>
-                          <div className="flex items-center space-x-2 text-[10px] text-gray-500 font-mono mt-0.5">
+                          <div className="flex items-center flex-wrap gap-x-1.5 text-[10px] text-gray-500 font-mono mt-0.5">
                             <span>{att.roll_number || att.students?.roll_number || 'N/A'}</span>
+                            {(att.year_of_study || att.department || att.section) && (
+                              <span>
+                                • {[att.year_of_study, att.department, att.section].filter(Boolean).join(' / ')}
+                              </span>
+                            )}
                             {att.college_name && (
                               <>
                                 <span>•</span>
-                                <span className="truncate max-w-[150px] font-sans">{att.college_name}</span>
+                                <span className="truncate max-w-[140px] font-sans">{att.college_name}</span>
                               </>
                             )}
                           </div>
@@ -1597,20 +2117,50 @@ export function AssessmentDetails() {
                           </span>
                         </td>
 
+                        {/* Progress */}
+                        <td className="py-3 px-3">
+                          {(() => {
+                            const totalQ =
+                              (att.total_questions && att.total_questions > 0 ? att.total_questions : null) ??
+                              (att.total_questions_count && att.total_questions_count > 0 ? att.total_questions_count : null) ??
+                              (assessment?.total_questions_count && assessment.total_questions_count > 0 ? assessment.total_questions_count : null) ??
+                              (questions.length > 0 ? questions.length : 0);
+                            const answeredQ = att.answered_count ?? 0;
+                            const pct = totalQ > 0 ? Math.min(100, Math.round((answeredQ * 100) / totalQ)) : 0;
+                            return (
+                              <div className="flex items-center space-x-2">
+                                <span className="font-mono font-bold text-xs text-gray-800">
+                                  {answeredQ} / {totalQ}
+                                </span>
+                                <div className="w-16 bg-gray-100 border border-gray-200 rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className="bg-[#C8102E] h-1.5 rounded-full transition-all duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </td>
+
                         {/* Score */}
                         <td className="py-3 px-3">
-                          <span className="font-bold font-mono text-gray-900">{att.score ?? 0}</span>
+                          <span className="font-bold font-mono text-gray-900">{formatMarks(att.score ?? 0)}</span>
                           <span className="text-[10px] text-gray-400 ml-1">pts</span>
                         </td>
 
                         {/* Timing */}
                         <td className="py-3 px-3 text-[11px] text-gray-500">
-                          <div>{att.started_at ? new Date(att.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
-                          {att.submitted_at && (
+                          <div>Start: {att.started_at ? new Date(att.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
+                          {att.submitted_at ? (
                             <div className="text-[10px] text-gray-400">
                               End: {new Date(att.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                             </div>
-                          )}
+                          ) : (att.last_activity_at || att.updated_at) ? (
+                            <div className="text-[10px] text-blue-600 font-medium">
+                              Active: {new Date(att.last_activity_at || att.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </div>
+                          ) : null}
                         </td>
 
                         {/* Strikes */}
@@ -1638,6 +2188,40 @@ export function AssessmentDetails() {
                         {/* Actions */}
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center space-x-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInspectAttempt({
+                                  attempt_id: att.id,
+                                  student_id: att.student_id,
+                                  student_name: att.student_name || att.students?.full_name || att.users?.email || 'Anonymous Student',
+                                  roll_number: att.roll_number || att.students?.roll_number || 'N/A',
+                                  email: att.students?.email || att.users?.email || null,
+                                  phone: att.students?.phone || null,
+                                  college: att.college_name || 'KITS',
+                                  department: att.department,
+                                  year_of_study: att.year_of_study,
+                                  section: att.section,
+                                  access_mode: att.access_mode || assessment?.access_mode,
+                                  guest_validation_mode: att.guest_validation_mode,
+                                  status: att.status,
+                                  started_at: att.started_at,
+                                  submitted_at: att.submitted_at,
+                                  deadline: att.deadline,
+                                  last_activity_at: att.last_activity_at || att.updated_at,
+                                  elapsed_seconds: att.total_response_time_seconds,
+                                  strike_count: att.strike_count,
+                                  answered_count: att.answered_count,
+                                  total_questions: att.total_questions ?? att.total_questions_count ?? assessment?.total_questions_count,
+                                  score: att.score,
+                                })
+                              }
+                              className="inline-flex items-center px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#003366] rounded-lg text-[11px] font-semibold transition border border-blue-200"
+                              title="Inspect attempt details and answers"
+                            >
+                              <Eye className="w-3 h-3 mr-1" />
+                              Inspect
+                            </button>
                             <button
                               type="button"
                               onClick={() => viewViolationsModal(att)}
@@ -1708,7 +2292,7 @@ export function AssessmentDetails() {
                     </span>
                     <span className="text-sm font-semibold text-gray-800">{entry.student_name}</span>
                   </div>
-                  <span className="text-sm font-bold text-gray-900">{entry.score} pts</span>
+                  <span className="text-sm font-bold text-gray-900">{formatMarks(entry.score)} pts</span>
                 </div>
               ))}
             </div>
@@ -1792,11 +2376,11 @@ export function AssessmentDetails() {
                 </div>
                 <h3 className="text-sm font-bold text-gray-900">1. Question Bank Template</h3>
                 <p className="text-xs text-gray-500 leading-relaxed">
-                  Download the official CSV template with canonical headers, sample MCQ & True/False questions, and code snippet formatting.
+                  Download the official CSV template with canonical headers, sample MCQ, True/False &amp; Descriptive questions, and code snippet formatting.
                 </p>
                 <div className="pt-2">
                   <span className="text-[11px] font-mono font-semibold text-gray-400 block">
-                    Columns: sort_order, question_type, question_text, option_1..5, correct_answer, marks, time_limit_seconds, explanation
+                    Columns: sort_order, question_type, question_text, option_1..5, correct_answer, marks, explanation
                   </span>
                 </div>
               </div>
@@ -2058,54 +2642,14 @@ export function AssessmentDetails() {
                       <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700">
                         Preview Questions to Append ({importParseResult.validQuestions.length})
                       </h4>
-                      <span className="text-[11px] text-gray-400">Showing first 5 questions</span>
+                      <span className="text-[11px] text-gray-400">
+                        Showing all {importParseResult.validQuestions.length} parsed question(s)
+                      </span>
                     </div>
 
-                    <div className="space-y-2">
-                      {importParseResult.validQuestions.slice(0, 5).map((q, idx) => (
-                        <div key={idx} className="p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-2">
-                              <span className="px-2 py-0.5 rounded-md font-bold bg-gray-200 text-gray-800 text-[10px]">
-                                #{idx + 1}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-md font-bold bg-blue-100 text-blue-800 text-[10px]">
-                                {q.question_type}
-                              </span>
-                              <span className="font-bold text-emerald-700 text-[10px]">
-                                {q.points} pts {q.marks_was_defaulted && '(default applied)'}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="font-semibold text-gray-900">{q.question_text}</div>
-                          {q.question_type === 'MCQ' && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-gray-600 pt-1">
-                              {q.options.map((opt, oIdx) => (
-                                <div
-                                  key={oIdx}
-                                  className={`px-2 py-1 rounded-lg border ${
-                                    opt.is_correct
-                                      ? 'bg-emerald-50 border-emerald-200 font-bold text-emerald-900'
-                                      : 'bg-white border-gray-100'
-                                  }`}
-                                >
-                                  {String.fromCharCode(65 + oIdx)}. {opt.option_text} {opt.is_correct && '✓ (Correct)'}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {q.question_type === 'TRUE_FALSE' && (
-                            <div className="text-[11px] text-emerald-800 font-bold">
-                              Correct Answer: {q.correct_boolean ? 'True' : 'False'}
-                            </div>
-                          )}
-                          {q.explanation && (
-                            <div className="text-[11px] text-gray-600 bg-amber-50/60 p-2 rounded-lg border border-amber-200/60 space-x-1">
-                              <span className="font-bold text-amber-900">Explanation:</span>{' '}
-                              <span className="text-gray-700">{q.explanation}</span>
-                            </div>
-                          )}
-                        </div>
+                    <div className="space-y-2 max-h-[32rem] overflow-y-auto pr-1">
+                      {importParseResult.validQuestions.map((q, idx) => (
+                        <QuestionBankImportPreviewCard key={idx} question={q} index={idx} />
                       ))}
                     </div>
 
@@ -2251,6 +2795,15 @@ export function AssessmentDetails() {
         />
       )}
 
+      {/* Tab: Admin Descriptive Evaluation Workspace (Reused Component) */}
+      {activeTab === 'EVALUATION' && assessment && (
+        <DescriptiveEvaluationWorkspace
+          assessment={assessment}
+          coordinatorToken={getCoordinatorSessionToken() || undefined}
+          onRefreshDashboard={loadData}
+        />
+      )}
+
       {/* Question Modal (Add / Edit) */}
       {isQuestionModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2300,11 +2853,14 @@ export function AssessmentDetails() {
                   >
                     <option value="MCQ">Multiple Choice (MCQ)</option>
                     <option value="TRUE_FALSE">True / False</option>
+                    <option value="DESCRIPTIVE">Descriptive</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Points Allocated</label>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    {questionType === 'DESCRIPTIVE' ? 'Maximum Marks *' : 'Points Allocated *'}
+                  </label>
                   <input
                     type="number"
                     min={0.5}
@@ -2317,12 +2873,66 @@ export function AssessmentDetails() {
                 </div>
               </div>
 
+              {/* Descriptive Info Banner */}
+              {questionType === 'DESCRIPTIVE' && (
+                <div className="p-3.5 bg-blue-50/60 border border-blue-200 rounded-xl text-xs space-y-1">
+                  <span className="font-bold text-[#003366]">Descriptive Question Configuration</span>
+                  <p className="text-gray-600 leading-relaxed">
+                    Students will provide a free-form multiline text response. No predefined options or keys are required. Academic coordinators manually evaluate answers and award marks between 0 and the configured maximum marks ({points}).
+                  </p>
+                </div>
+              )}
+
               {/* MCQ Options */}
               {questionType === 'MCQ' && (
                 <div className="space-y-3 pt-2 border-t border-gray-100">
+                  {/* Explicit Answer Mode Selector */}
+                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2">
+                    <label className="block text-xs font-bold text-gray-700 uppercase">
+                      MCQ Answer Configuration
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnswerMode('SINGLE');
+                          const firstCorrect = options.findIndex((o) => o.is_correct);
+                          const updated = options.map((o, i) => ({
+                            ...o,
+                            is_correct: firstCorrect !== -1 ? i === firstCorrect : i === 0,
+                          }));
+                          setOptions(updated);
+                        }}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition flex items-center justify-center space-x-1.5 ${
+                          answerMode === 'SINGLE'
+                            ? 'bg-kits-red text-white border-kits-red shadow-xs'
+                            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span>Single Correct Answer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAnswerMode('MULTIPLE')}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition flex items-center justify-center space-x-1.5 ${
+                          answerMode === 'MULTIPLE'
+                            ? 'bg-kits-red text-white border-kits-red shadow-xs'
+                            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span>Multiple Correct Answers</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-gray-500">
+                      {answerMode === 'SINGLE'
+                        ? 'Student selects exactly one option. Exactly one option must be marked correct.'
+                        : 'Student can select multiple options. At least two options must be marked correct.'}
+                    </p>
+                  </div>
+
                   <div className="flex justify-between items-center">
                     <label className="text-xs font-bold text-gray-700 uppercase">
-                      Options (3–5 required, select all acceptable correct options)
+                      Options (3–5 required, {answerMode === 'SINGLE' ? 'mark exactly 1 correct' : 'mark 2 or more correct'})
                     </label>
                     {options.length < 5 && (
                       <button
@@ -2344,7 +2954,13 @@ export function AssessmentDetails() {
                             checked={opt.is_correct}
                             onChange={() => {
                               const updated = [...options];
-                              updated[oIdx] = { ...updated[oIdx], is_correct: !updated[oIdx].is_correct };
+                              if (answerMode === 'SINGLE') {
+                                updated.forEach((o, i) => {
+                                  o.is_correct = i === oIdx;
+                                });
+                              } else {
+                                updated[oIdx] = { ...updated[oIdx], is_correct: !updated[oIdx].is_correct };
+                              }
                               setOptions(updated);
                             }}
                             className="h-4 w-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -2488,6 +3104,23 @@ export function AssessmentDetails() {
               </div>
 
               <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  <Building2 className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
+                  Conducted By / Organizing Authority
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Department of AIML, Lead Club, Department of CSE"
+                  value={editConductedBy}
+                  onChange={(e) => setEditConductedBy(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+                />
+                <p className="mt-1 text-[11px] text-gray-400">
+                  Displayed in the student public directory and pre-exam overview.
+                </p>
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Description</label>
                 <textarea
                   rows={2}
@@ -2566,27 +3199,22 @@ export function AssessmentDetails() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Start Window <span className="text-kits-red">*</span>
-                  </label>
-                  <input
-                    type="datetime-local"
+                  <DateTimePicker
+                    id="edit_assessment_start_time"
+                    label="Start Window"
                     required
                     value={editStartTime}
-                    onChange={(e) => setEditStartTime(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
+                    onChange={(iso) => setEditStartTime(iso)}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Closing Deadline <span className="text-kits-red">*</span>
-                  </label>
-                  <input
-                    type="datetime-local"
+                  <DateTimePicker
+                    id="edit_assessment_end_time"
+                    label="Closing Deadline"
                     required
                     value={editEndTime}
-                    onChange={(e) => setEditEndTime(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
+                    onChange={(iso) => setEditEndTime(iso)}
+                    minDate={editStartTime}
                   />
                 </div>
               </div>
@@ -2604,10 +3232,11 @@ export function AssessmentDetails() {
                     </label>
                     <select
                       value={editEligibleYear}
-                      onChange={(e) => setEditEligibleYear(e.target.value as AcademicYear)}
+                      onChange={(e) => setEditEligibleYear(e.target.value)}
                       required
                       className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
                     >
+                      <option value={ALL_YEARS_OPTION}>{ALL_YEARS_OPTION}</option>
                       {ACADEMIC_YEARS.map((yr) => (
                         <option key={yr} value={yr}>
                           {yr}
@@ -2641,18 +3270,149 @@ export function AssessmentDetails() {
                     <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Section</label>
                     <select
                       value={editEligibleSection}
-                      onChange={(e) => setEditEligibleSection(e.target.value)}
+                      onChange={(e) => {
+                        const sec = e.target.value;
+                        setEditEligibleSection(sec);
+                        if (sec === ALL_SECTIONS_OPTION) {
+                          setEditEligibleSections([]);
+                        } else {
+                          setEditEligibleSections([sec]);
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none"
                     >
                       <option value={ALL_SECTIONS_OPTION}>{ALL_SECTIONS_OPTION}</option>
-                      {getSectionsForDepartment(editEligibleDepartment).map((sec) => (
-                        <option key={sec} value={sec}>
-                          Section {sec}
-                        </option>
-                      ))}
+                      {getSectionsForDepartment(editEligibleDepartment)
+                        .filter((sec) => sec !== ALL_SECTIONS_OPTION)
+                        .map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec}
+                          </option>
+                        ))}
                     </select>
                   </div>
+                  <div className="md:col-span-3 pt-1">
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Dynamic Section Filter (Multi-select)</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditEligibleSection(ALL_SECTIONS_OPTION);
+                          setEditEligibleSections([]);
+                        }}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition ${
+                          editEligibleSection === ALL_SECTIONS_OPTION && editEligibleSections.length === 0
+                            ? 'bg-[#003366] text-white border-[#003366]'
+                            : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        All Sections
+                      </button>
+                      {getSectionsForDepartment(editEligibleDepartment)
+                        .filter((sec) => sec !== ALL_SECTIONS_OPTION)
+                        .map((sec) => {
+                          const isSelected = editEligibleSections.includes(sec) || (editEligibleSection === sec && editEligibleSections.length === 0);
+                          return (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() => {
+                                let next: string[];
+                                if (editEligibleSections.includes(sec)) {
+                                  next = editEligibleSections.filter((s) => s !== sec);
+                                } else {
+                                  next = [...editEligibleSections, sec];
+                                }
+                                setEditEligibleSections(next);
+                                if (next.length === 1) {
+                                  setEditEligibleSection(next[0]);
+                                } else if (next.length === 0) {
+                                  setEditEligibleSection('');
+                                } else {
+                                  setEditEligibleSection(next.join(', '));
+                                }
+                              }}
+                              className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition ${
+                                isSelected
+                                  ? 'bg-kits-red text-white border-kits-red'
+                                  : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                              }`}
+                            >
+                              {sec}
+                            </button>
+                          );
+                        })}
+                    </div>
+                    {!editEligibleSection && editEligibleSections.length === 0 && (
+                      <p className="text-[11px] text-red-600 font-semibold mt-1">
+                        Required: Select "All Sections" or at least one section above before saving.
+                      </p>
+                    )}
+                  </div>
                 </div>
+              </div>
+
+              {/* Access Mode Configuration */}
+              <div className="pt-2 border-t border-gray-100">
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-2">Access Mode & Candidate Validation</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label
+                    className={`flex items-start p-3 rounded-xl border cursor-pointer transition ${
+                      editAccessMode === 'AUTHENTICATED'
+                        ? 'border-kits-red bg-red-50/20'
+                        : 'border-gray-200 bg-white hover:border-gray-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="edit_access_mode"
+                      value="AUTHENTICATED"
+                      checked={editAccessMode === 'AUTHENTICATED'}
+                      onChange={() => setEditAccessMode('AUTHENTICATED')}
+                      className="mt-0.5 text-kits-red focus:ring-kits-red"
+                    />
+                    <div className="ml-2.5">
+                      <span className="block text-xs font-bold text-gray-900">Authenticated Mode</span>
+                      <span className="block text-[11px] text-gray-500">Requires institutional student login credentials.</span>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex items-start p-3 rounded-xl border cursor-pointer transition ${
+                      editAccessMode === 'GUEST'
+                        ? 'border-[#003366] bg-blue-50/20'
+                        : 'border-gray-200 bg-white hover:border-gray-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="edit_access_mode"
+                      value="GUEST"
+                      checked={editAccessMode === 'GUEST'}
+                      onChange={() => setEditAccessMode('GUEST')}
+                      className="mt-0.5 text-[#003366] focus:ring-[#003366]"
+                    />
+                    <div className="ml-2.5">
+                      <span className="block text-xs font-bold text-gray-900">Guest / Public Mode</span>
+                      <span className="block text-[11px] text-gray-500">Account-free public access or passwordless roster verification.</span>
+                    </div>
+                  </label>
+                </div>
+
+                {editAccessMode === 'GUEST' && (
+                  <GuestValidationConfigPanel
+                    guestValidationMode={editGuestValidationMode}
+                    onChangeGuestValidationMode={setEditGuestValidationMode}
+                    guestRequiredFields={editGuestRequiredFields}
+                    onChangeGuestRequiredFields={setEditGuestRequiredFields}
+                    eligibleYear={editEligibleYear}
+                    eligibleDepartment={editEligibleDepartment}
+                    eligibleSection={editEligibleSection}
+                    eligibleSections={editEligibleSections}
+                    radioGroupName="edit_guest_validation_mode"
+                    compact
+                  />
+                )}
               </div>
 
               {/* Event / Sub-Event Affiliation */}
@@ -2822,6 +3582,17 @@ export function AssessmentDetails() {
         </div>
       )}
 
+      {/* Detailed Attempt / Answer Inspection Modal */}
+      <StudentAttemptInspectionModal
+        isOpen={Boolean(inspectAttempt)}
+        onClose={() => setInspectAttempt(null)}
+        attemptId={inspectAttempt?.attempt_id || null}
+        coordinatorToken={getCoordinatorSessionToken() || undefined}
+        answersReleased={assessment.status === 'CLOSED'}
+        assessmentStatus={assessment.status}
+        fallbackCandidate={inspectAttempt}
+      />
+
       {/* Assign / Reassign Dedicated Assessment Coordinator Modal */}
       {isAssignCoordModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2941,8 +3712,16 @@ export function AssessmentDetails() {
         isOpen={isDeleteModalOpen}
         onClose={() => setIsDeleteModalOpen(false)}
         assessment={assessment}
-        onSuccess={() => {
-          navigate('/admin/assessments');
+        onSuccess={(action, message) => {
+          navigate('/admin/assessments', {
+            state: {
+              notice:
+                message ||
+                (action === 'PERMANENTLY_DELETED'
+                  ? 'Assessment permanently deleted.'
+                  : 'Assessment archived because student records exist.'),
+            },
+          });
         }}
       />
 

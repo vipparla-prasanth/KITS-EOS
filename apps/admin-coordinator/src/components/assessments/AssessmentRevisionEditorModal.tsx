@@ -15,19 +15,34 @@ import {
   Settings,
   Lock,
   Upload,
+  Building2,
+  GraduationCap,
+  Users,
+  Clock,
 } from 'lucide-react';
 import {
   assessmentService,
   parseQuestionBankCsv,
   readTextFromFile,
   extractErrorMessage,
+  formatDateTime12h,
+  ALL_SECTIONS_OPTION,
+  normalizeSection,
+  getSectionsForDepartment,
+  normalizeGuestValidationMode,
+  normalizeGuestRequiredFields,
+  validateMandatorySectionSelection,
   type Assessment,
   type AssessmentRevision,
   type AssessmentRevisionQuestionData,
   type AssessmentQuestionOption,
   type QuestionType,
+  type AnswerMode,
+  type GuestValidationMode,
+  type GuestIdentityField,
 } from '@kits-eos/shared';
 import { getCoordinatorSessionToken } from '../../utils/coordinatorSession';
+import { GuestValidationConfigPanel } from './GuestValidationConfigPanel';
 
 interface AssessmentRevisionEditorModalProps {
   isOpen: boolean;
@@ -61,30 +76,40 @@ export function AssessmentRevisionEditorModal({
 
   // Form State
   const [title, setTitle] = useState(assessment.title || '');
+  const [conductedBy, setConductedBy] = useState(assessment.conducted_by || '');
   const [description, setDescription] = useState(assessment.description || '');
   const [instructions, setInstructions] = useState(assessment.instructions || '');
   const [durationMinutes, setDurationMinutes] = useState(assessment.duration_minutes || 60);
   const [passingPercentage, setPassingPercentage] = useState(assessment.passing_percentage ?? 40);
-  const [startTime, setStartTime] = useState(
-    assessment.start_time ? new Date(assessment.start_time).toISOString().slice(0, 16) : ''
-  );
-  const [endTime, setEndTime] = useState(
-    assessment.end_time ? new Date(assessment.end_time).toISOString().slice(0, 16) : ''
-  );
   const [includeInGlobalLeaderboard, setIncludeInGlobalLeaderboard] = useState(
     Boolean(assessment.include_in_global_leaderboard)
   );
   const [randomizeQuestions, setRandomizeQuestions] = useState(Boolean(assessment.randomize_questions));
   const [randomizeOptions, setRandomizeOptions] = useState(Boolean(assessment.randomize_options));
+  const [accessMode, setAccessMode] = useState<'AUTHENTICATED' | 'GUEST'>(assessment.access_mode || 'AUTHENTICATED');
+  const initialGuestMode = normalizeGuestValidationMode(assessment.guest_validation_mode);
+  const [guestValidationMode, setGuestValidationMode] = useState<GuestValidationMode>(initialGuestMode);
+  const [guestRequiredFields, setGuestRequiredFields] = useState<GuestIdentityField[]>(
+    normalizeGuestRequiredFields(assessment.guest_required_fields, initialGuestMode)
+  );
+  const [eligibleSections, setEligibleSections] = useState<string[]>(assessment.eligible_sections || []);
+  const [allSectionsExplicit, setAllSectionsExplicit] = useState<boolean>(
+    !Array.isArray(assessment.eligible_sections) ||
+      assessment.eligible_sections.length === 0 ||
+      normalizeSection(assessment.eligible_section || ALL_SECTIONS_OPTION) === ALL_SECTIONS_OPTION
+  );
 
   // Questions State
   const [questions, setQuestions] = useState<AssessmentRevisionQuestionData[]>([]);
+  // Multiple Question Selection State for Bulk Operations
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
 
   // Question Edit Sub-Modal / Drawer State
   const [editingQuestionIndex, setEditingQuestionIndex] = useState<number | null>(null);
   const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
   const [qText, setQText] = useState('');
   const [qType, setQType] = useState<QuestionType>('MCQ');
+  const [qAnswerMode, setQAnswerMode] = useState<AnswerMode>('SINGLE');
   const [qPoints, setQPoints] = useState(5);
   const [qOptions, setQOptions] = useState<AssessmentQuestionOption[]>([
     { id: '1', option_text: '', sort_order: 0, is_correct: true },
@@ -100,6 +125,7 @@ export function AssessmentRevisionEditorModal({
   useEffect(() => {
     if (!isOpen) return;
 
+    setSelectedQuestionIds([]);
     let isMounted = true;
     async function initRevision() {
       setLoading(true);
@@ -132,19 +158,31 @@ export function AssessmentRevisionEditorModal({
         if (rev) {
           setRevisionNumber(rev.revision_number);
           setTitle(rev.title || assessment.title);
+          setConductedBy(rev.conducted_by || assessment.conducted_by || '');
           setDescription(rev.description || '');
           setInstructions(rev.instructions || '');
           setDurationMinutes(rev.duration_minutes || 60);
           setPassingPercentage(rev.passing_percentage ?? 40);
-          if (rev.start_time) {
-            setStartTime(new Date(rev.start_time).toISOString().slice(0, 16));
-          }
-          if (rev.end_time) {
-            setEndTime(new Date(rev.end_time).toISOString().slice(0, 16));
-          }
           setIncludeInGlobalLeaderboard(Boolean(rev.include_in_global_leaderboard));
           setRandomizeQuestions(Boolean(rev.randomize_questions));
           setRandomizeOptions(Boolean(rev.randomize_options));
+          if (rev.access_mode) {
+            setAccessMode(rev.access_mode as 'AUTHENTICATED' | 'GUEST');
+          }
+          const resolvedGuestMode = normalizeGuestValidationMode(
+            rev.guest_validation_mode ?? assessment.guest_validation_mode
+          );
+          setGuestValidationMode(resolvedGuestMode);
+          setGuestRequiredFields(
+            normalizeGuestRequiredFields(
+              rev.guest_required_fields ?? assessment.guest_required_fields,
+              resolvedGuestMode
+            )
+          );
+          if (Array.isArray(rev.eligible_sections)) {
+            setEligibleSections(rev.eligible_sections);
+            setAllSectionsExplicit(rev.eligible_sections.length === 0);
+          }
 
 
           setChangeSummary(rev.change_summary || '');
@@ -154,16 +192,21 @@ export function AssessmentRevisionEditorModal({
             id: q.id || `temp-${idx}`,
             question_text: q.question_text || '',
             question_type: (q.question_type as QuestionType) || 'MCQ',
+            answer_mode: q.answer_mode || undefined,
             points: Number(q.points) || 5,
             time_limit_seconds: Number(q.time_limit_seconds) || 30,
             is_manual_timer: Boolean(q.is_manual_timer),
             sort_order: idx + 1,
-            options: (q.options || []).map((o: any, oIdx: number) => ({
-              id: o.id || `opt-${idx}-${oIdx}`,
-              option_text: o.option_text || '',
-              sort_order: oIdx,
-              is_correct: Boolean(o.is_correct),
-            })),
+            explanation: q.explanation || undefined,
+            options:
+              q.question_type === 'DESCRIPTIVE'
+                ? undefined
+                : (q.options || []).map((o: any, oIdx: number) => ({
+                    id: o.id || `opt-${idx}-${oIdx}`,
+                    option_text: o.option_text || '',
+                    sort_order: oIdx,
+                    is_correct: Boolean(o.is_correct),
+                  })),
             correct_boolean: q.correct_boolean ?? null,
           }));
 
@@ -191,15 +234,24 @@ export function AssessmentRevisionEditorModal({
   // Build current payload for saving/publishing
   const getRevisionPayload = (): Partial<AssessmentRevision> => ({
     title: title.trim(),
+    conducted_by: conductedBy.trim() || null,
     description: description.trim(),
     instructions: instructions.trim(),
     duration_minutes: durationMinutes,
-    start_time: new Date(startTime).toISOString(),
-    end_time: new Date(endTime).toISOString(),
+    // Always preserve parent assessment's exact persisted schedule verbatim; schedule changes are strictly scoped to Settings
+    start_time: assessment.start_time,
+    end_time: assessment.end_time,
     passing_percentage: passingPercentage,
     include_in_global_leaderboard: includeInGlobalLeaderboard,
     randomize_questions: randomizeQuestions,
     randomize_options: randomizeOptions,
+    access_mode: accessMode,
+    guest_validation_mode: guestValidationMode,
+    guest_required_fields: normalizeGuestRequiredFields(
+      guestRequiredFields,
+      guestValidationMode
+    ),
+    eligible_sections: eligibleSections,
     change_summary: changeSummary.trim(),
     questions_data: questions.map((q, idx) => ({
       ...q,
@@ -212,13 +264,20 @@ export function AssessmentRevisionEditorModal({
     if (!title.trim()) return 'Assessment title is required.';
     if (durationMinutes < 1) return 'Duration must be at least 1 minute.';
 
-    const s = new Date(startTime);
-    const e = new Date(endTime);
-    if (isNaN(s.getTime()) || isNaN(e.getTime())) return 'Please provide valid start and end dates.';
+    const s = new Date(assessment.start_time);
+    const e = new Date(assessment.end_time);
+    if (isNaN(s.getTime()) || isNaN(e.getTime())) return 'Assessment schedule has invalid start or end timestamps.';
     if (e <= s) return 'Assessment closing time must be strictly after the opening start time.';
 
     if (passingPercentage < 0 || passingPercentage > 100) {
       return 'Passing score must be between 0 and 100%.';
+    }
+
+    const secCheck = validateMandatorySectionSelection(
+      allSectionsExplicit ? [ALL_SECTIONS_OPTION] : eligibleSections
+    );
+    if (!secCheck.valid) {
+      return secCheck.error || 'Section eligibility selection is required.';
     }
 
     if (questions.length < 1) {
@@ -245,8 +304,14 @@ export function AssessmentRevisionEditorModal({
           }
         }
         const correctCount = opts.filter((o) => o.is_correct).length;
-        if (correctCount !== 1) {
-          return `Question ${i + 1} (MCQ) must have exactly one correct option marked.`;
+        if (q.answer_mode === 'MULTIPLE') {
+          if (correctCount < 2) {
+            return `Question ${i + 1} (Multiple-answer MCQ) must have at least two correct options marked.`;
+          }
+        } else {
+          if (correctCount !== 1) {
+            return `Question ${i + 1} (Single-answer MCQ) must have exactly one correct option marked.`;
+          }
         }
       } else if (q.question_type === 'TRUE_FALSE') {
         if (q.correct_boolean === null || q.correct_boolean === undefined) {
@@ -265,6 +330,14 @@ export function AssessmentRevisionEditorModal({
 
     if (!title.trim()) {
       setError('Assessment title cannot be empty.');
+      return;
+    }
+
+    const secCheck = validateMandatorySectionSelection(
+      allSectionsExplicit ? [ALL_SECTIONS_OPTION] : eligibleSections
+    );
+    if (!secCheck.valid) {
+      setError(secCheck.error || 'Section eligibility selection is required.');
       return;
     }
 
@@ -338,8 +411,47 @@ export function AssessmentRevisionEditorModal({
       } catch (err) {
         console.warn('Discard notice:', err);
       }
+      setSelectedQuestionIds([]);
       onClose();
     }
+  };
+
+  // Helper to resolve stable question key
+  const getQuestionKey = (q: AssessmentRevisionQuestionData, idx: number): string =>
+    q.id || `rev-q-${idx}`;
+
+  // Toggle selection of all visible questions
+  const toggleSelectAllQuestions = () => {
+    if (selectedQuestionIds.length === questions.length) {
+      setSelectedQuestionIds([]);
+    } else {
+      setSelectedQuestionIds(questions.map((q, idx) => getQuestionKey(q, idx)));
+    }
+  };
+
+  // Toggle selection of individual question
+  const toggleSelectQuestion = (qKey: string) => {
+    setSelectedQuestionIds((prev) =>
+      prev.includes(qKey) ? prev.filter((id) => id !== qKey) : [...prev, qKey]
+    );
+  };
+
+  // Bulk Delete Selected Questions
+  const handleBulkDeleteQuestions = () => {
+    if (selectedQuestionIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Are you sure you want to delete ${selectedQuestionIds.length} selected question(s)?`
+      )
+    ) {
+      return;
+    }
+    const remaining = questions.filter(
+      (q, idx) => !selectedQuestionIds.includes(getQuestionKey(q, idx))
+    );
+    const reordered = remaining.map((q, idx) => ({ ...q, sort_order: idx + 1 }));
+    setQuestions(reordered);
+    setSelectedQuestionIds([]);
   };
 
   // Reorder Questions
@@ -352,12 +464,14 @@ export function AssessmentRevisionEditorModal({
     setQuestions(reordered);
   };
 
-  // Delete Question
+  // Delete Individual Question
   const deleteQuestion = (index: number) => {
     if (window.confirm(`Delete Question ${index + 1}?`)) {
+      const qKey = getQuestionKey(questions[index], index);
       const remaining = questions.filter((_, idx) => idx !== index);
       const reordered = remaining.map((q, idx) => ({ ...q, sort_order: idx + 1 }));
       setQuestions(reordered);
+      setSelectedQuestionIds((prev) => prev.filter((id) => id !== qKey));
     }
   };
 
@@ -366,6 +480,7 @@ export function AssessmentRevisionEditorModal({
     setEditingQuestionIndex(null);
     setQText('');
     setQType('MCQ');
+    setQAnswerMode('SINGLE');
     setQPoints(5);
     setQOptions([
       { id: '1', option_text: '', sort_order: 0, is_correct: true },
@@ -384,6 +499,7 @@ export function AssessmentRevisionEditorModal({
     setEditingQuestionIndex(index);
     setQText(q.question_text);
     setQType(q.question_type);
+    setQAnswerMode(q.answer_mode || 'SINGLE');
     setQPoints(q.points);
 
     if (q.question_type === 'MCQ' && q.options && q.options.length > 0) {
@@ -415,6 +531,9 @@ export function AssessmentRevisionEditorModal({
       return;
     }
 
+    setError(null);
+    setSuccessMessage(null);
+
     try {
       const text = await readTextFromFile(file);
 
@@ -425,8 +544,13 @@ export function AssessmentRevisionEditorModal({
       }
 
       const parsed = parseQuestionBankCsv(text, { defaultMarks: 5 });
-      if (parsed.errors.length > 0 && parsed.validQuestions.length === 0) {
-        setError(`CSV import error on row ${parsed.errors[0].rowNumber}: ${parsed.errors[0].message}`);
+      if (parsed.errors.length > 0) {
+        const formattedErrors = parsed.errors
+          .slice(0, 5)
+          .map((rowErr) => (rowErr.rowNumber > 0 ? `Row ${rowErr.rowNumber}: ${rowErr.message}` : rowErr.message))
+          .join(' | ');
+        const extraSuffix = parsed.errors.length > 5 ? ` (+${parsed.errors.length - 5} more error(s))` : '';
+        setError(`CSV validation failed (${parsed.errors.length} error(s)): ${formattedErrors}${extraSuffix}`);
         return;
       }
 
@@ -436,16 +560,20 @@ export function AssessmentRevisionEditorModal({
           id: `imp-${Date.now()}-${idx}`,
           question_text: vq.question_text,
           question_type: vq.question_type,
+          answer_mode: vq.answer_mode,
           points: vq.points,
           time_limit_seconds: vq.time_limit_seconds,
           sort_order: nextOrder + idx,
           explanation: vq.explanation || undefined,
-          options: vq.options.map((opt, oIdx) => ({
-            id: `opt-${Date.now()}-${idx}-${oIdx}`,
-            option_text: opt.option_text,
-            sort_order: opt.sort_order,
-            is_correct: opt.is_correct,
-          })),
+          options:
+            vq.question_type === 'DESCRIPTIVE'
+              ? undefined
+              : vq.options.map((opt, oIdx) => ({
+                  id: `opt-${Date.now()}-${idx}-${oIdx}`,
+                  option_text: opt.option_text,
+                  sort_order: opt.sort_order,
+                  is_correct: opt.is_correct,
+                })),
           correct_boolean: vq.correct_boolean,
         }));
 
@@ -489,9 +617,16 @@ export function AssessmentRevisionEditorModal({
         }
       }
       const correctCount = qOptions.filter((o) => o.is_correct).length;
-      if (correctCount < 1) {
-        setQModalError('Mark at least one option as a correct answer.');
-        return;
+      if (qAnswerMode === 'MULTIPLE') {
+        if (correctCount < 2) {
+          setQModalError('Multiple-answer MCQ must have at least two correct options marked.');
+          return;
+        }
+      } else {
+        if (correctCount !== 1) {
+          setQModalError('Single-answer MCQ must have exactly one correct option marked.');
+          return;
+        }
       }
     }
 
@@ -499,6 +634,7 @@ export function AssessmentRevisionEditorModal({
       id: editingQuestionIndex !== null ? questions[editingQuestionIndex].id : `temp-${Date.now()}`,
       question_text: qText.trim(),
       question_type: qType,
+      answer_mode: qType === 'MCQ' ? qAnswerMode : undefined,
       points: Number(qPoints),
       time_limit_seconds: 60,
       is_manual_timer: false,
@@ -526,7 +662,7 @@ export function AssessmentRevisionEditorModal({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden border border-gray-200 animate-in fade-in zoom-in-95 duration-200">
         {/* Header Bar */}
-        <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+        <div className="px-4 py-3 sm:px-6 sm:py-4 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div>
             <div className="flex items-center space-x-2.5">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -679,7 +815,7 @@ export function AssessmentRevisionEditorModal({
                       <Layers className="w-10 h-10 text-gray-300 mx-auto" />
                       <h4 className="text-sm font-bold text-gray-700 mt-2">No Questions in This Revision</h4>
                       <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-                        Add Multiple Choice or True/False questions to this assessment revision.
+                        Add Multiple Choice, True/False, or Descriptive questions to this assessment revision.
                       </p>
                       <button
                         type="button"
@@ -691,21 +827,63 @@ export function AssessmentRevisionEditorModal({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {questions.map((q, idx) => (
-                        <div
-                          key={q.id || idx}
-                          className="p-4 bg-white rounded-2xl border border-gray-200 shadow-2xs hover:border-gray-300 transition space-y-2.5"
-                        >
-                          <div className="flex justify-between items-start gap-4">
-                            <div className="flex items-center space-x-2">
-                              <span className="w-7 h-7 rounded-lg bg-gray-100 font-bold text-xs text-gray-700 flex items-center justify-center">
-                                Q{idx + 1}
-                              </span>
+                      {/* Select All & Bulk Delete Bar */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-gray-50 border border-gray-200/90 rounded-2xl p-3">
+                        <label className="flex items-center space-x-2.5 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={selectedQuestionIds.length > 0 && selectedQuestionIds.length === questions.length}
+                            onChange={toggleSelectAllQuestions}
+                            className="w-4 h-4 rounded border-gray-300 text-kits-red focus:ring-kits-red cursor-pointer"
+                          />
+                          <span>Select All Questions ({questions.length})</span>
+                        </label>
+
+                        {selectedQuestionIds.length > 0 && (
+                          <div className="flex items-center space-x-3">
+                            <span className="text-xs font-bold text-gray-600">
+                              {selectedQuestionIds.length} of {questions.length} selected
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleBulkDeleteQuestions}
+                              className="inline-flex items-center px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-2xs space-x-1.5 cursor-pointer"
+                              title="Delete selected questions"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete Selected ({selectedQuestionIds.length})</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {questions.map((q, idx) => {
+                        const qKey = getQuestionKey(q, idx);
+                        const isSelected = selectedQuestionIds.includes(qKey);
+                        return (
+                          <div
+                            key={qKey}
+                            className={`p-4 bg-white rounded-2xl border ${
+                              isSelected ? 'border-red-400 ring-2 ring-red-100' : 'border-gray-200'
+                            } shadow-2xs hover:border-gray-300 transition space-y-2.5`}
+                          >
+                            <div className="flex justify-between items-start gap-4">
+                              <div className="flex items-center space-x-2">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectQuestion(qKey)}
+                                  className="w-4 h-4 rounded border-gray-300 text-kits-red focus:ring-kits-red cursor-pointer mr-1"
+                                  title={`Select question ${idx + 1}`}
+                                />
+                                <span className="w-7 h-7 rounded-lg bg-gray-100 font-bold text-xs text-gray-700 flex items-center justify-center">
+                                  Q{idx + 1}
+                                </span>
                               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700">
-                                {q.question_type}
+                                {q.question_type === 'MCQ' && q.answer_mode === 'MULTIPLE' ? 'MCQ (MULTIPLE)' : q.question_type}
                               </span>
                               <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                {q.points} Points
+                                {q.question_type === 'DESCRIPTIVE' ? `Max Marks: ${q.points}` : `${q.points} Points`}
                               </span>
                             </div>
 
@@ -749,6 +927,16 @@ export function AssessmentRevisionEditorModal({
 
                           <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap">{q.question_text}</p>
 
+                          {/* Descriptive Question Indicator */}
+                          {q.question_type === 'DESCRIPTIVE' && (
+                            <div className="pt-1">
+                              <div className="p-2.5 rounded-xl bg-purple-50/60 border border-purple-200 text-xs text-purple-900 flex items-center justify-between">
+                                <span>Descriptive Response (Requires manual coordinator evaluation)</span>
+                                <span className="font-bold">Max Marks: {q.points}</span>
+                              </div>
+                            </div>
+                          )}
+
                           {q.question_type === 'MCQ' && q.options && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                               {q.options.map((opt, oIdx) => (
@@ -789,7 +977,8 @@ export function AssessmentRevisionEditorModal({
                             </div>
                           )}
                         </div>
-                      ))}
+                      );
+                    })}
                     </div>
                   )}
                 </div>
@@ -810,6 +999,23 @@ export function AssessmentRevisionEditorModal({
                         placeholder="e.g. C Programming Comprehensive Assessment"
                         className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
                       />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        <Building2 className="w-3.5 h-3.5 inline mr-1 text-gray-400" />
+                        Conducted By / Organizing Authority
+                      </label>
+                      <input
+                        type="text"
+                        value={conductedBy}
+                        onChange={(e) => setConductedBy(e.target.value)}
+                        placeholder="e.g. Department of AIML, Lead Club, Department of CSE"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
+                      />
+                      <p className="mt-1 text-[11px] text-gray-400">
+                        Displays in student assessment directory and exam details.
+                      </p>
                     </div>
 
                     <div>
@@ -863,24 +1069,38 @@ export function AssessmentRevisionEditorModal({
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-bold text-gray-700 mb-1">Window Start Time *</label>
-                        <input
-                          type="datetime-local"
-                          value={startTime}
-                          onChange={(e) => setStartTime(e.target.value)}
-                          className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-gray-700 mb-1">Window Closing End Time *</label>
-                        <input
-                          type="datetime-local"
-                          value={endTime}
-                          onChange={(e) => setEndTime(e.target.value)}
-                          className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition"
-                        />
+                      <div className="sm:col-span-2 bg-white border border-gray-200 rounded-xl p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-800">
+                            <Clock className="w-3.5 h-3.5 text-kits-blue" />
+                            Locked Assessment Schedule Window
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600 border border-gray-200">
+                            <Lock className="w-2.5 h-2.5" />
+                            Managed in Settings
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="px-3 py-2 bg-gray-50 rounded-lg border border-gray-200/80">
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                              Window Start Time
+                            </span>
+                            <span className="font-bold text-gray-800">
+                              {formatDateTime12h(assessment.start_time)}
+                            </span>
+                          </div>
+                          <div className="px-3 py-2 bg-gray-50 rounded-lg border border-gray-200/80">
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                              Window Closing End Time
+                            </span>
+                            <span className="font-bold text-gray-800">
+                              {formatDateTime12h(assessment.end_time)}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-gray-500">
+                          Schedule timestamps are preserved verbatim when saving or publishing revisions. To modify the window or deadline, use Assessment Settings.
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -927,6 +1147,137 @@ export function AssessmentRevisionEditorModal({
                       </label>
                     </div>
                   </div>
+
+                  {/* Access Mode & Security */}
+                  <div className="bg-gray-50/60 p-5 rounded-2xl border border-gray-200 space-y-4">
+                    <div className="flex items-center space-x-2">
+                      <GraduationCap className="w-4 h-4 text-kits-red" />
+                      <h3 className="text-sm font-bold text-gray-900">Assessment Access Mode</h3>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label
+                        className={`flex flex-col p-4 rounded-xl border cursor-pointer transition ${
+                          accessMode === 'AUTHENTICATED'
+                            ? 'border-kits-red bg-red-50/30 ring-1 ring-kits-red/20'
+                            : 'border-gray-200 bg-white hover:border-gray-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-bold text-gray-900">Authenticated Mode</span>
+                          <input
+                            type="radio"
+                            name="rev_access_mode"
+                            value="AUTHENTICATED"
+                            checked={accessMode === 'AUTHENTICATED'}
+                            onChange={() => setAccessMode('AUTHENTICATED')}
+                            className="text-kits-red focus:ring-kits-red"
+                          />
+                        </div>
+                        <p className="text-[11px] text-gray-500">
+                          Requires active student login. Linked directly to authenticated user profile.
+                        </p>
+                      </label>
+
+                      <label
+                        className={`flex flex-col p-4 rounded-xl border cursor-pointer transition ${
+                          accessMode === 'GUEST'
+                            ? 'border-[#003366] bg-blue-50/30 ring-1 ring-[#003366]/20'
+                            : 'border-gray-200 bg-white hover:border-gray-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-bold text-gray-900">Guest / Public Mode</span>
+                          <input
+                            type="radio"
+                            name="rev_access_mode"
+                            value="GUEST"
+                            checked={accessMode === 'GUEST'}
+                            onChange={() => setAccessMode('GUEST')}
+                            className="text-[#003366] focus:ring-[#003366]"
+                          />
+                        </div>
+                        <p className="text-[11px] text-gray-500">
+                          Account-free public participation or passwordless institutional roster verification. Device recovery enabled.
+                        </p>
+                      </label>
+                    </div>
+
+                    {accessMode === 'GUEST' && (
+                      <GuestValidationConfigPanel
+                        guestValidationMode={guestValidationMode}
+                        onChangeGuestValidationMode={setGuestValidationMode}
+                        guestRequiredFields={guestRequiredFields}
+                        onChangeGuestRequiredFields={setGuestRequiredFields}
+                        eligibleYear={assessment.eligible_year}
+                        eligibleDepartment={assessment.eligible_department}
+                        eligibleSection={assessment.eligible_section}
+                        eligibleSections={eligibleSections}
+                        radioGroupName="rev_guest_validation_mode"
+                        compact
+                      />
+                    )}
+                  </div>
+
+                  {/* Dynamic Target Sections */}
+                  <div className="bg-gray-50/60 p-5 rounded-2xl border border-gray-200 space-y-3">
+                    <div className="flex items-center space-x-2">
+                      <Users className="w-4 h-4 text-[#003366]" />
+                      <h3 className="text-sm font-bold text-gray-900">Dynamic Target Section Eligibility</h3>
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      Select specific sections allowed to access this assessment within{' '}
+                      <span className="font-semibold text-gray-700">{assessment.eligible_department || 'All Departments'}</span>.
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllSectionsExplicit(true);
+                          setEligibleSections([]);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
+                          allSectionsExplicit && eligibleSections.length === 0
+                            ? 'bg-[#003366] text-white border-[#003366]'
+                            : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        All Sections (Unrestricted)
+                      </button>
+                      {(getSectionsForDepartment(assessment.eligible_department || 'All') || ['A', 'B', 'C', 'D'])
+                        .filter((sec) => sec !== ALL_SECTIONS_OPTION)
+                        .map((sec) => {
+                        const isSelected = eligibleSections.includes(sec);
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => {
+                              setAllSectionsExplicit(false);
+                              if (isSelected) {
+                                setEligibleSections(eligibleSections.filter((s) => s !== sec));
+                              } else {
+                                setEligibleSections([...eligibleSections, sec]);
+                              }
+                            }}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
+                              isSelected
+                                ? 'bg-kits-red text-white border-kits-red'
+                                : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                            }`}
+                          >
+                            {sec}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className={`text-[11px] ${!allSectionsExplicit && eligibleSections.length === 0 ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
+                      {eligibleSections.length > 0
+                        ? `Only students in section(s): ${eligibleSections.join(', ')} will be eligible.`
+                        : allSectionsExplicit
+                          ? 'Students from all sections in the eligible department/year may participate.'
+                          : 'Required: Select "All Sections (Unrestricted)" or at least one section above.'}
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -938,6 +1289,12 @@ export function AssessmentRevisionEditorModal({
                       Candidate Examination Preview
                     </span>
                     <h3 className="text-xl font-bold mt-2">{title || 'Untitled Assessment'}</h3>
+                    {conductedBy && (
+                      <p className="text-xs text-blue-200 mt-0.5 flex items-center gap-1 font-medium">
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>Conducted by: {conductedBy}</span>
+                      </p>
+                    )}
                     <p className="text-xs text-gray-300 mt-1 max-w-2xl">{description || 'No description provided.'}</p>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4 pt-4 border-t border-white/10 text-xs">
@@ -978,7 +1335,7 @@ export function AssessmentRevisionEditorModal({
                         <div className="flex justify-between items-center text-xs">
                           <span className="font-bold text-gray-500">Question {idx + 1} of {questions.length}</span>
                           <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                            {q.points} Points
+                            {q.question_type === 'DESCRIPTIVE' ? `Max Marks: ${q.points}` : `${q.points} Points`}
                           </span>
                         </div>
                         <p className="text-sm font-semibold text-gray-900 whitespace-pre-wrap">{q.question_text}</p>
@@ -1009,6 +1366,14 @@ export function AssessmentRevisionEditorModal({
                             </div>
                           </div>
                         )}
+
+                        {q.question_type === 'DESCRIPTIVE' && (
+                          <div className="pt-1">
+                            <div className="p-3 bg-purple-50/40 border border-dashed border-purple-200 rounded-xl text-xs text-purple-700 italic">
+                              Descriptive answer text area (student enters open-ended response)
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1019,7 +1384,7 @@ export function AssessmentRevisionEditorModal({
         </div>
 
         {/* Sticky Bottom Actions Bar */}
-        <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
+        <div className="px-4 py-3 sm:px-6 sm:py-4 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
           <div className="w-full sm:w-auto flex-1 max-w-md">
             <input
               type="text"
@@ -1099,11 +1464,14 @@ export function AssessmentRevisionEditorModal({
                   >
                     <option value="MCQ">Multiple Choice (MCQ)</option>
                     <option value="TRUE_FALSE">True / False</option>
+                    <option value="DESCRIPTIVE">Descriptive</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Points Value *</label>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {qType === 'DESCRIPTIVE' ? 'Maximum Marks *' : 'Points Value *'}
+                  </label>
                   <input
                     type="number"
                     step="0.5"
@@ -1115,6 +1483,16 @@ export function AssessmentRevisionEditorModal({
                   />
                 </div>
               </div>
+
+              {/* Descriptive Info Callout */}
+              {qType === 'DESCRIPTIVE' && (
+                <div className="p-3 bg-purple-50/60 border border-purple-200 rounded-xl text-xs space-y-1">
+                  <span className="font-bold text-[#003366]">Descriptive Question</span>
+                  <p className="text-gray-600 leading-relaxed">
+                    Students will submit a free-form multiline text response. No options or automated answer keys are needed. The coordinator will manually evaluate submissions and award marks up to {qPoints}.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Question Text *</label>
@@ -1130,9 +1508,53 @@ export function AssessmentRevisionEditorModal({
               {/* MCQ Options Authoring */}
               {qType === 'MCQ' && (
                 <div className="space-y-3 pt-2 border-t border-gray-100">
+                  {/* Explicit Answer Mode Selector */}
+                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2">
+                    <label className="block text-xs font-bold text-gray-700 uppercase">
+                      MCQ Answer Configuration
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQAnswerMode('SINGLE');
+                          const firstCorrect = qOptions.findIndex((o) => o.is_correct);
+                          const updated = qOptions.map((o, i) => ({
+                            ...o,
+                            is_correct: firstCorrect !== -1 ? i === firstCorrect : i === 0,
+                          }));
+                          setQOptions(updated);
+                        }}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition flex items-center justify-center space-x-1.5 ${
+                          qAnswerMode === 'SINGLE'
+                            ? 'bg-kits-red text-white border-kits-red shadow-xs'
+                            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span>Single Correct Answer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQAnswerMode('MULTIPLE')}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition flex items-center justify-center space-x-1.5 ${
+                          qAnswerMode === 'MULTIPLE'
+                            ? 'bg-kits-red text-white border-kits-red shadow-xs'
+                            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span>Multiple Correct Answers</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-gray-500">
+                      {qAnswerMode === 'SINGLE'
+                        ? 'Student selects exactly one option. Exactly one option must be marked correct.'
+                        : 'Student can select multiple options. At least two options must be marked correct.'}
+                    </p>
+                  </div>
+
                   <div className="flex justify-between items-center">
                     <label className="block text-xs font-bold text-gray-700">
-                      Options (3 to 5 options, select all acceptable correct options)
+                      Options (3 to 5 options, {qAnswerMode === 'SINGLE' ? 'mark exactly 1 correct' : 'mark 2 or more correct'})
                     </label>
                     {qOptions.length < 5 && (
                       <button
@@ -1159,7 +1581,13 @@ export function AssessmentRevisionEditorModal({
                             checked={opt.is_correct}
                             onChange={() => {
                               const updated = [...qOptions];
-                              updated[idx] = { ...updated[idx], is_correct: !updated[idx].is_correct };
+                              if (qAnswerMode === 'SINGLE') {
+                                updated.forEach((o, i) => {
+                                  o.is_correct = i === idx;
+                                });
+                              } else {
+                                updated[idx] = { ...updated[idx], is_correct: !updated[idx].is_correct };
+                              }
                               setQOptions(updated);
                             }}
                             className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"

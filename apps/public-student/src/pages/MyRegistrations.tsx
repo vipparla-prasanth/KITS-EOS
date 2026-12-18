@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
+import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import type { Registration, RequiredDocumentConfig } from '@kits-eos/shared/src/types/models';
 import { useScrollLock, uploadRegistrationDocument, executeDocumentDeletion, MAX_DOCUMENT_SIZE } from '@kits-eos/shared';
 import { useAuth } from '../context/AuthContext';
@@ -31,7 +32,9 @@ import {
   Check,
   AlertCircle,
   RefreshCw,
-  Trash2
+  Trash2,
+  Calendar,
+  MapPin
 } from 'lucide-react';
 import { DigitalIdCard } from '../components/credentials/DigitalIdCard';
 import { TeamDigitalIdCard } from '../components/credentials/TeamDigitalIdCard';
@@ -188,98 +191,125 @@ export function MyRegistrations() {
       setIsLoading(true);
       setError(null);
 
-      const [regRes, certsRes, fbRes, coordRes, attendRes] = await Promise.all([
-        supabase
-          .from('registrations')
-          .select(`
+      // 1. Fetch student registrations first so dependent queries are scoped to registered IDs
+      const regRes = await supabase
+        .from('registrations')
+        .select(`
+          id,
+          sub_event_id,
+          leader_id,
+          status,
+          created_at,
+          sub_events (
             id,
-            sub_event_id,
-            leader_id,
-            status,
-            created_at,
-            sub_events (
+            name,
+            category_id,
+            event_id,
+            participation_type,
+            venue,
+            start_time,
+            fee_amount_solo,
+            fee_amount_team,
+            required_documents,
+            results_locked,
+            results_published,
+            categories (
               id,
               name,
-              category_id,
               event_id,
-              participation_type,
-              venue,
-              start_time,
-              fee_amount_solo,
-              fee_amount_team,
-              required_documents,
-              results_locked,
-              results_published,
-              categories (
-                id,
-                name,
-                event_id,
-                events (
-                  id,
-                  name
-                )
-              ),
               events (
                 id,
                 name
               )
             ),
-            teams (
+            events (
               id,
-              team_name,
-              team_members (
-                id,
-                team_id,
-                is_leader,
-                manual_token,
-                qr_identity,
-                snapshot_name,
-                snapshot_roll_number,
-                snapshot_department,
-                snapshot_college,
-                snapshot_year
-              )
-            ),
-            payments (
-              id,
-              amount,
-              reference_id,
-              payment_method,
-              status,
-              created_at
+              name
             )
-          `)
-          .eq('leader_id', user.id)
-          .order('created_at', { ascending: false }),
-        
+          ),
+          teams (
+            id,
+            team_name,
+            team_members (
+              id,
+              team_id,
+              is_leader,
+              manual_token,
+              qr_identity,
+              snapshot_name,
+              snapshot_roll_number,
+              snapshot_department,
+              snapshot_college,
+              snapshot_year,
+              snapshot_section,
+              snapshot_email,
+              snapshot_phone
+            )
+          ),
+          payments (
+            id,
+            amount,
+            reference_id,
+            payment_method,
+            status,
+            created_at
+          )
+        `)
+        .eq('leader_id', user.id)
+        .order('created_at', { ascending: false });
+
+      if (regRes.error) throw regRes.error;
+
+      const rawRegs = (regRes.data as any[]) || [];
+      const regIds = rawRegs.map((r) => r.id).filter(Boolean);
+      const subEventIds = Array.from(new Set(rawRegs.map((r) => r.sub_event_id).filter(Boolean)));
+
+      const [certsRes, fbRes, coordRes, attendRes, docsRes] = await Promise.all([
         supabase
           .from('certificates')
           .select('id, team_member_id, sub_event_id, status, type, certificate_code, issued_at'),
 
-        supabase
-          .from('feedback_responses')
-          .select('registration_id'),
+        regIds.length > 0
+          ? supabase
+              .from('feedback_responses')
+              .select('registration_id')
+              .in('registration_id', regIds)
+          : Promise.resolve({ data: [], error: null }),
 
-        supabase
-          .from('coordinator_assignments')
-          .select(`
-            id,
-            sub_event_id,
-            coordinators (
-              id,
-              display_name,
-              coordinator_type,
-              phone_number,
-              status
-            )
-          `),
+        subEventIds.length > 0
+          ? supabase
+              .from('coordinator_assignments')
+              .select(`
+                id,
+                sub_event_id,
+                coordinators (
+                  id,
+                  display_name,
+                  coordinator_type,
+                  phone_number,
+                  status
+                )
+              `)
+              .in('sub_event_id', subEventIds)
+          : Promise.resolve({ data: [], error: null }),
 
-        supabase
-          .from('attendance_records')
-          .select('sub_event_id, team_id, scanned_member_id')
+        subEventIds.length > 0
+          ? supabase
+              .from('attendance_records')
+              .select('sub_event_id, team_id, scanned_member_id')
+              .in('sub_event_id', subEventIds)
+          : Promise.resolve({ data: [], error: null }),
+
+        // Condition 3: Registration-specific document lookup (entity_type = 'REGISTRATION' and entity_id in regIds)
+        // NEVER fetch by owner_id alone! Documents are matched strictly per registration.
+        regIds.length > 0
+          ? supabase
+              .from('documents')
+              .select('id, owner_id, entity_type, entity_id, storage_path, file_name, mime_type, size_bytes, uploaded_at')
+              .eq('entity_type', 'REGISTRATION')
+              .in('entity_id', regIds)
+          : Promise.resolve({ data: [], error: null }),
       ]);
-
-      if (regRes.error) throw regRes.error;
 
       // Group coordinators by sub_event_id
       const cmap: Record<string, CoordinatorContact[]> = {};
@@ -317,27 +347,15 @@ export function MyRegistrations() {
         });
       }
 
-      const rawRegs = (regRes.data as any[]) || [];
-      const regIds = rawRegs.map(r => r.id).filter(Boolean);
-
-      // Condition 3: Registration-specific document lookup (entity_type = 'REGISTRATION' and entity_id in regIds)
-      // NEVER fetch by owner_id alone! Documents are matched strictly per registration.
+      // Group registration-specific documents
       const docsMap: Record<string, any[]> = {};
-      if (regIds.length > 0) {
-        const { data: docsData, error: docsErr } = await supabase
-          .from('documents')
-          .select('id, owner_id, entity_type, entity_id, storage_path, file_name, mime_type, size_bytes, uploaded_at')
-          .eq('entity_type', 'REGISTRATION')
-          .in('entity_id', regIds);
-
-        if (!docsErr && docsData) {
-          docsData.forEach((doc: any) => {
-            if (!docsMap[doc.entity_id]) {
-              docsMap[doc.entity_id] = [];
-            }
-            docsMap[doc.entity_id].push(doc);
-          });
-        }
+      if (!docsRes.error && docsRes.data) {
+        docsRes.data.forEach((doc: any) => {
+          if (!docsMap[doc.entity_id]) {
+            docsMap[doc.entity_id] = [];
+          }
+          docsMap[doc.entity_id].push(doc);
+        });
       }
       setRegDocumentsMap(docsMap);
 
@@ -703,7 +721,9 @@ export function MyRegistrations() {
             const leaderMember = members.find((m: any) => m.is_leader) || members[0];
             const isTeam = members.length > 1 || (team?.team_name && team.team_name !== 'Solo Participant') || sub?.participation_type === 'TEAM';
             const isFree = sub?.is_free ?? ((sub?.fee_amount_solo || 0) === 0 && (sub?.fee_amount_team || 0) === 0);
-            const cert = certificates.find((c: any) => c.sub_event_id === sub?.id);
+            const cert =
+              certificates.find((c: any) => c.sub_event_id === sub?.id && c.type === 'PARTICIPANT' && c.status !== 'REVOKED') ||
+              certificates.find((c: any) => c.sub_event_id === sub?.id && c.status !== 'REVOKED');
             const hasFeedback = submittedFeedbacks[reg.id];
             const feeAmount = isFree ? 0 : (sub?.participation_type === 'TEAM' ? (sub?.fee_amount_team || 0) : (sub?.fee_amount_solo || 0));
             
@@ -731,15 +751,44 @@ export function MyRegistrations() {
                     <h3 className="text-xl font-black text-gray-900 tracking-tight">
                       {sub?.name || 'Sub-Event Competition'}
                     </h3>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500 pt-0.5">
+                      <span className="inline-flex items-center gap-1 font-mono bg-gray-100 text-gray-700 px-2 py-0.5 rounded border border-gray-200 select-all" title={reg.id}>
+                        Reg ID: {reg.id.slice(0, 8).toUpperCase()}
+                      </span>
+                      {sub?.start_time && (
+                        <span className="inline-flex items-center gap-1 font-mono font-medium">
+                          <Calendar className="h-3 w-3 text-gray-400" />
+                          {formatDateTime12h(sub.start_time)}
+                        </span>
+                      )}
+                      {sub?.venue && (
+                        <span className="inline-flex items-center gap-1 font-medium">
+                          <MapPin className="h-3 w-3 text-kits-red" />
+                          {sub.venue}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Status Pills */}
                   <div className="flex flex-wrap items-center gap-2">
-                    {/* Payment / Registration Status Badge */}
+                    {/* Explicit Registration Status Badge */}
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-black uppercase px-2.5 py-1 rounded-full border ${
+                      reg.status === 'CONFIRMED'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : reg.status === 'PENDING_PAYMENT'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-gray-100 text-gray-700 border-gray-300'
+                    }`}>
+                      {reg.status === 'CONFIRMED' ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                      <span>{reg.status === 'PENDING_PAYMENT' ? 'PENDING PAYMENT' : reg.status}</span>
+                    </span>
+
+                    {/* Payment Status Badge */}
                     {isFree ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-300">
                         <CheckCircle2 className="h-3 w-3 text-slate-600" />
-                        <span>FREE EVENT • CONFIRMED</span>
+                        <span>FREE EVENT</span>
                       </span>
                     ) : isPaymentPending ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
@@ -811,10 +860,12 @@ export function MyRegistrations() {
 
                   <div>
                     <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block">
-                      {isTeam ? 'Team Affiliation' : 'Participant'}
+                      {isTeam ? 'Team Affiliation' : 'Participant & Section'}
                     </span>
                     <span className="font-bold text-gray-900 truncate block">
-                      {team?.team_name || leaderMember?.snapshot_name || 'Participant'}
+                      {isTeam
+                        ? (team?.team_name || 'Team')
+                        : `${leaderMember?.snapshot_name || 'Participant'}${leaderMember?.snapshot_section ? ` • Sec ${leaderMember.snapshot_section}` : ''}`}
                     </span>
                   </div>
 
@@ -874,8 +925,15 @@ export function MyRegistrations() {
                                 </span>
                               </div>
                               <div className="text-[11px] text-gray-500 font-mono mt-0.5">
-                                Roll No: <strong>{m.snapshot_roll_number}</strong> • Dept: {m.snapshot_department} (Yr {m.snapshot_year})
+                                Roll No: <strong>{m.snapshot_roll_number}</strong> • Dept: {m.snapshot_department} (Yr {m.snapshot_year}){m.snapshot_section ? ` • Sec ${m.snapshot_section}` : ''}
                               </div>
+                              {(m.snapshot_college || m.snapshot_email || m.snapshot_phone) && (
+                                <div className="text-[10px] text-gray-500 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                                  {m.snapshot_college && <span>{m.snapshot_college}</span>}
+                                  {m.snapshot_email && <span className="font-mono">{m.snapshot_email}</span>}
+                                  {m.snapshot_phone && <span className="font-mono">{m.snapshot_phone}</span>}
+                                </div>
+                              )}
                             </div>
                           </div>
 

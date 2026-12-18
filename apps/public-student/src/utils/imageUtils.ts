@@ -72,6 +72,7 @@ export function resolveEventBannerSources(bannerPath?: string | null): BannerSou
     const publicUrl = resolveEventBannerUrl(trimmed);
     return {
       fallbackSrc: publicUrl || '/banners/innovatex_original.png',
+      webpSrcSet: '/banners/innovatex_480w.webp 480w, /banners/innovatex_800w.webp 800w, /banners/innovatex_1200w.webp 1200w',
       sizes: DEFAULT_BANNER_SIZES,
       aspectRatio: '2172 / 724',
       width: 2172,
@@ -84,6 +85,7 @@ export function resolveEventBannerSources(bannerPath?: string | null): BannerSou
     const publicUrl = resolveEventBannerUrl(trimmed);
     return {
       fallbackSrc: publicUrl || '/banners/gala_original.png',
+      webpSrcSet: '/banners/gala_480w.webp 480w, /banners/gala_800w.webp 800w, /banners/gala_1200w.webp 1200w',
       sizes: DEFAULT_BANNER_SIZES,
       aspectRatio: '3168 / 1344',
       width: 3168,

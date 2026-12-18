@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getCoordinatorSession } from '../utils/coordinatorSession';
-import { KitsNotFound } from '@kits-eos/shared';
+import { KitsNotFound } from '@kits-eos/shared/src/components/KitsNotFound';
 
 export function NotFound() {
   const navigate = useNavigate();

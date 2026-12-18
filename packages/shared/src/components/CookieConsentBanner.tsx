@@ -425,3 +425,5 @@ export function CookieConsentBanner() {
     </>
   );
 }
+
+export default CookieConsentBanner;

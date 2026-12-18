@@ -569,6 +569,8 @@ export function Analytics() {
     const totalRegs = filteredRegistrations.length;
 
     let totalParticipants = 0;
+    let individualParticipants = 0;
+    let teamParticipants = 0;
     let attendedCount = 0;
     let revenueCollected = 0;
     let pendingRevenue = 0;
@@ -581,10 +583,19 @@ export function Analytics() {
 
     filteredRegistrations.forEach((reg) => {
       const members = reg.team?.team_members || [];
-      totalParticipants += members.length;
+      const memberCnt = members.length || 1;
+      const isTeam =
+        members.length > 1 ||
+        Boolean(reg.team?.team_name && reg.team.team_name.trim() !== '' && reg.team.team_name !== 'Solo Participant');
+      totalParticipants += memberCnt;
 
-      if (members.length <= 1) soloCount++;
-      else teamCount++;
+      if (isTeam) {
+        teamCount++;
+        teamParticipants += memberCnt;
+      } else {
+        soloCount++;
+        individualParticipants += memberCnt;
+      }
 
       members.forEach((m) => {
         if (m.snapshot_roll_number) {
@@ -616,7 +627,11 @@ export function Analytics() {
     return {
       totalEvents: totalEventsCount,
       totalRegistrations: totalRegs,
+      individualRegistrations: soloCount,
+      teamRegistrations: teamCount,
       totalParticipants,
+      individualParticipants,
+      teamParticipants,
       uniqueParticipants: uniqueRolls.size,
       attendedCount,
       attendanceRate,
@@ -1080,10 +1095,10 @@ export function Analytics() {
           </div>
         </div>
 
-        {/* KPI 2: Total Registrations */}
+        {/* KPI 2: Total Registrations (Individual vs Team) */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Registrations</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Registrations</span>
             <div className="p-1.5 rounded-lg bg-blue-50 text-kits-blue">
               <ClipboardList className="h-4 w-4" />
             </div>
@@ -1091,26 +1106,26 @@ export function Analytics() {
           <div className="mt-3">
             <h3 className="text-2xl font-black text-gray-900">{kpis.totalRegistrations}</h3>
             <p className="text-[10px] text-emerald-700 mt-0.5 font-bold">
-              Cohort Submissions
+              {kpis.individualRegistrations} Individual • {kpis.teamRegistrations} Team
             </p>
           </div>
         </div>
 
-        {/* KPI 3: Total Participant Slots */}
+        {/* KPI 3: Total Actual Participants (Individual vs Team) */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Participant Slots</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Actual Participants</span>
             <div className="p-1.5 rounded-lg bg-slate-100 text-slate-700">
               <Layers className="h-4 w-4 text-kits-blue" />
             </div>
           </div>
           <div className="mt-3">
             <h3 className="text-2xl font-black text-gray-900">{kpis.totalParticipants}</h3>
-            <p className="text-[10px] text-gray-500 mt-0.5 font-medium">
-              Operational entries across {availableSubEvents.length} Sub-Events
+            <p className="text-[10px] text-gray-600 mt-0.5 font-bold">
+              {kpis.individualParticipants} Individual • {kpis.teamParticipants} Team Members
             </p>
             <p className="text-[10px] text-kits-blue mt-0.5 font-extrabold">
-              {kpis.uniqueParticipants} Unique Participants
+              {kpis.uniqueParticipants} Unique Roll Numbers
             </p>
           </div>
         </div>

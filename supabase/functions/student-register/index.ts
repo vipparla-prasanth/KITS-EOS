@@ -88,6 +88,11 @@ serve(async (req: Request) => {
       throw new HttpError(400, 'VALIDATION_ERROR', 'At least one participant is required');
     }
 
+    const emailRegex = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+    const normalizeRoll = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, '').toUpperCase();
+    const normalizeCollege = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+    const normalizePhoneDigits = (v: unknown) => String(v ?? '').trim().replace(/[^0-9]/g, '');
+
     if (mode === 'TEAM') {
       if (team_members.length < 2) {
         throw new HttpError(400, 'VALIDATION_ERROR', 'Team registration requires at least 2 members');
@@ -95,24 +100,73 @@ serve(async (req: Request) => {
       if (!team_name || typeof team_name !== 'string' || !team_name.trim()) {
         throw new HttpError(400, 'VALIDATION_ERROR', 'Team name is required for team participation');
       }
-      for (let i = 1; i < team_members.length; i++) {
-        const m = team_members[i];
-        const name = (m?.snapshot_name || m?.name || '').trim();
-        const roll = (m?.snapshot_roll_number || m?.roll_number || '').trim();
-        const dept = (m?.snapshot_department || m?.department || '').trim();
-        const college = (m?.snapshot_college || m?.college || '').trim();
-        if (!name) {
-          throw new HttpError(400, 'INVALID_TEAM_MEMBER_NAME', 'All team members must have a valid full name.');
+    }
+
+    const seenKeys = new Set<string>();
+    for (let i = 0; i < team_members.length; i++) {
+      const m = team_members[i];
+      const isLeader = i === 0;
+      const label = isLeader ? 'Team Leader / Participant' : `Team Member ${i + 1}`;
+      const name = String(m?.snapshot_name ?? m?.name ?? '').trim();
+      const roll = String(m?.snapshot_roll_number ?? m?.roll_number ?? '').trim();
+      const dept = String(m?.snapshot_department ?? m?.department ?? '').trim();
+      const year = Number(m?.snapshot_year ?? m?.year_of_study);
+      const section = String(m?.snapshot_section ?? m?.section ?? '').trim();
+      const email = String(m?.snapshot_email ?? m?.email ?? '').trim().toLowerCase();
+      const phone = String(m?.snapshot_phone ?? m?.phone ?? '').trim();
+      const college = String(m?.snapshot_college ?? m?.college ?? '').trim();
+
+      // For leader (index 0), validate any supplied fields strictly and require complete payload for new submissions
+      if (!isLeader || name || roll || dept || section || email || phone || college) {
+        if (!isLeader || name) {
+          if (name.length < 2) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_NAME' : 'INVALID_TEAM_MEMBER_NAME', `${label} must provide a valid full name.`);
+          }
         }
-        if (!roll) {
-          throw new HttpError(400, 'INVALID_TEAM_MEMBER_ROLL', 'All team members must have a valid, non-empty roll number.');
+        if (!isLeader || roll) {
+          if (!roll) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_ROLL' : 'INVALID_TEAM_MEMBER_ROLL', `${label} must provide a valid roll / hall ticket number.`);
+          }
         }
-        if (!dept) {
-          throw new HttpError(400, 'INVALID_TEAM_MEMBER_DEPARTMENT', 'All team members must specify a valid department or branch.');
+        if (!isLeader || dept) {
+          if (!dept) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_DEPARTMENT' : 'INVALID_TEAM_MEMBER_DEPARTMENT', `${label} must specify a valid department or branch.`);
+          }
         }
-        if (college.length < 2) {
-          throw new HttpError(400, 'INVALID_TEAM_MEMBER_COLLEGE', 'All team members must specify a valid college or institution.');
+        if (!isLeader || m?.snapshot_year !== undefined || m?.year_of_study !== undefined) {
+          if (!Number.isInteger(year) || year < 1 || year > 6) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_YEAR' : 'INVALID_TEAM_MEMBER_YEAR', `${label} must specify a valid year of study (1-6).`);
+          }
         }
+        if (!isLeader || section) {
+          if (!section) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_SECTION' : 'INVALID_TEAM_MEMBER_SECTION', `${label} must provide a valid section.`);
+          }
+        }
+        if (!isLeader || email) {
+          if (!emailRegex.test(email)) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_EMAIL' : 'INVALID_TEAM_MEMBER_EMAIL', `${label} must provide a valid email address.`);
+          }
+        }
+        if (!isLeader || phone) {
+          const digits = normalizePhoneDigits(phone);
+          if (digits.length < 10 || digits.length > 15) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_PHONE' : 'INVALID_TEAM_MEMBER_PHONE', `${label} must provide a valid 10-digit mobile number.`);
+          }
+        }
+        if (!isLeader || college) {
+          if (college.length < 2) {
+            throw new HttpError(400, isLeader ? 'INVALID_LEADER_COLLEGE' : 'INVALID_TEAM_MEMBER_COLLEGE', `${label} must specify a valid college or institution.`);
+          }
+        }
+      }
+
+      if (roll && college) {
+        const key = `${normalizeCollege(college)}::${normalizeRoll(roll)}`;
+        if (seenKeys.has(key)) {
+          throw new HttpError(400, 'DUPLICATE_TEAMMATE_ROLL', `Duplicate participant detected in team (${roll.toUpperCase()}). Each team member must be unique.`);
+        }
+        seenKeys.add(key);
       }
     }
 

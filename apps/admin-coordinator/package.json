@@ -1,18 +1,21 @@
 {
   "name": "admin-coordinator",
   "private": true,
-  "version": "3.0.0",
+  "version": "5.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:loadtest": "vite --mode loadtest",
     "build": "tsc -b && vite build",
+    "build:loadtest": "tsc -b && vite build --mode loadtest",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
     "@kits-eos/shared": "*",
-    "jsqr": "^1.4.0",
     "jspdf": "^4.2.1",
+    "jsqr": "^1.4.0",
+    "jszip": "^3.10.2",
     "lottie-web": "^5.13.0",
     "lucide-react": "^1.34.0",
     "qrcode.react": "^4.2.0",
@@ -22,6 +25,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
+    "@types/jszip": "^3.4.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

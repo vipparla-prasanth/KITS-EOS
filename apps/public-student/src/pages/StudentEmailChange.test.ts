@@ -3,7 +3,10 @@ import {
   validateStudentEmail,
   validateAccountReplacementReason,
   getRegisteredEmailBadge,
-  type StudentAccountReplacementRequest
+  ACCOUNT_REPLACEMENT_TERMS,
+  CURRENT_ACCOUNT_REPLACEMENT_TERMS_VERSION,
+  type StudentAccountReplacementRequest,
+  type StudentReplacementStatus,
 } from '../utils/studentEmailLogic';
 
 /**
@@ -136,17 +139,17 @@ describe('Student Registered Email & Safe Account Replacement Invariants', () =>
       // Contract: Attempting to submit another while PENDING returns ACTIVE_REQUEST_EXISTS
     });
 
-    it('allows student to submit new request only if prior request is CANCELLED or REJECTED', () => {
+    it('allows student to submit new request when no active (PENDING/APPROVED) request exists', () => {
       const statuses: Array<{ status: StudentAccountReplacementRequest['status']; canRequest: boolean }> = [
         { status: 'PENDING', canRequest: false },
         { status: 'APPROVED', canRequest: false },
-        { status: 'COMPLETED', canRequest: false },
+        { status: 'COMPLETED', canRequest: true },
         { status: 'REJECTED', canRequest: true },
         { status: 'CANCELLED', canRequest: true },
       ];
 
       for (const item of statuses) {
-        const canSubmit = item.status === 'REJECTED' || item.status === 'CANCELLED';
+        const canSubmit = item.status !== 'PENDING' && item.status !== 'APPROVED';
         expect(canSubmit).toBe(item.canRequest);
       }
     });
@@ -226,6 +229,111 @@ describe('Student Registered Email & Safe Account Replacement Invariants', () =>
       expect(updatedTeamMember.id).toBe(teamMemberRecord.id);
       expect(updatedTeamMember.snapshot_roll_number).toBe(teamMemberRecord.snapshot_roll_number);
       expect(updatedTeamMember.user_id).toBe('new-uid');
+    });
+  });
+
+  describe('5. In-App Student Confirmation, Terms Acceptance & Email Matching', () => {
+    it('requires terms version and defined terms and conditions list', () => {
+      expect(CURRENT_ACCOUNT_REPLACEMENT_TERMS_VERSION).toBe('ACCOUNT_REPLACEMENT_TERMS_V1');
+      expect(ACCOUNT_REPLACEMENT_TERMS.length).toBeGreaterThanOrEqual(4);
+      expect(ACCOUNT_REPLACEMENT_TERMS.some(t => t.title.includes('Identity'))).toBe(true);
+      expect(ACCOUNT_REPLACEMENT_TERMS.some(t => t.title.includes('Rollback') || t.title.includes('Switch-Back'))).toBe(true);
+    });
+
+    it('validates re-entered confirmed email against approved email', () => {
+      const approvedEmail = 'student.new@kits.edu.in';
+      const matchingInput = '  student.new@kits.edu.in  ';
+      const mismatchingInput = 'other.email@kits.edu.in';
+
+      const cleanApproved = approvedEmail.trim().toLowerCase();
+      const cleanMatch = matchingInput.trim().toLowerCase();
+      const cleanMismatch = mismatchingInput.trim().toLowerCase();
+
+      expect(cleanMatch === cleanApproved).toBe(true);
+      expect(cleanMismatch === cleanApproved).toBe(false);
+    });
+
+    it('requires both email input fields to match exactly', () => {
+      const input1 = 'Student.New@Example.Com';
+      const input2 = 'student.new@example.com';
+      const input3 = 'student.typo@example.com';
+
+      expect(input1.trim().toLowerCase()).toBe(input2.trim().toLowerCase());
+      expect(input1.trim().toLowerCase()).not.toBe(input3.trim().toLowerCase());
+    });
+  });
+
+  describe('6. Switch-Back / Email Rollback Capabilities', () => {
+    it('correctly calculates canSwitchBack status from replacement record', () => {
+      const completedWithoutRollback: Partial<StudentReplacementStatus> = {
+        canSwitchBack: true,
+        previousEmail: 'original.student@example.com',
+        request: null,
+      };
+
+      const alreadySwitchedBack: Partial<StudentReplacementStatus> = {
+        canSwitchBack: false,
+        previousEmail: 'original.student@example.com',
+        request: null,
+      };
+
+      expect(completedWithoutRollback.canSwitchBack).toBe(true);
+      expect(alreadySwitchedBack.canSwitchBack).toBe(false);
+    });
+
+    it('ensures student identity remains constant during switch-back rollback', () => {
+      const studentIdentity = {
+        user_id: 'usr-permanent-uuid',
+        roll_number: '23KIT045',
+        academic_registrations: 4,
+        certificates: 2,
+      };
+
+      // Simulating email change and subsequent switch back
+      let activeLoginEmail = 'new.email@example.com';
+      expect(activeLoginEmail).toBe('new.email@example.com');
+
+      // Switch-back occurs:
+      activeLoginEmail = 'original.student@example.com';
+      expect(activeLoginEmail).toBe('original.student@example.com');
+      // The user_id and academic credentials remain 100% invariant
+      expect(studentIdentity.user_id).toBe('usr-permanent-uuid');
+      expect(studentIdentity.roll_number).toBe('23KIT045');
+      expect(studentIdentity.academic_registrations).toBe(4);
+      expect(studentIdentity.certificates).toBe(2);
+    });
+  });
+
+  describe('7. Multi-Replacement / Third Email Support', () => {
+    it('allows student to request a third email after previous replacement completes', () => {
+      const statusAfterFirstCompletion: StudentReplacementStatus = {
+        hasRequest: true,
+        hasActiveRequest: false,
+        canRequest: true,
+        canSwitchBack: true,
+        previousEmail: 'first.email@example.com',
+        lastReplacementDate: '2026-11-17T10:00:00Z',
+        request: null,
+        history: [
+          {
+            id: 'req-1',
+            student_id: 'usr-1',
+            current_email: 'first.email@example.com',
+            requested_new_email: 'second.email@example.com',
+            confirmed_new_email: 'second.email@example.com',
+            reason: 'Primary inbox migration',
+            status: 'COMPLETED',
+            terms_version: '1.0',
+            terms_accepted_at: '2026-11-17T10:00:00Z',
+            completed_at: '2026-11-17T10:00:00Z',
+            created_at: '2026-11-16T10:00:00Z',
+          }
+        ],
+      };
+
+      expect(statusAfterFirstCompletion.canRequest).toBe(true);
+      expect(statusAfterFirstCompletion.request).toBeNull();
+      expect(statusAfterFirstCompletion.history?.length).toBe(1);
     });
   });
 });

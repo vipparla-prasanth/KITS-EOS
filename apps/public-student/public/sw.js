@@ -1,10 +1,7 @@
 const CACHE_NAME = 'kits-eos-public-v3';
 
 const PRECACHE_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.webmanifest',
-  '/favicon.png',
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png',
@@ -12,12 +9,31 @@ const PRECACHE_ASSETS = [
   '/sounds/registration-success.mp3'
 ];
 
-// Install: Precache shell assets resiliently and activate immediately
+function isValidCachedAsset(url, response) {
+  if (!response || !response.ok || response.status !== 200) {
+    return false;
+  }
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const path = url.pathname.toLowerCase();
+
+  // Never serve HTML SPA fallback as a JS/CSS/font/image asset
+  if (contentType.includes('text/html')) {
+    return false;
+  }
+  if ((path.endsWith('.js') || path.endsWith('.mjs')) && !contentType.includes('javascript')) {
+    return false;
+  }
+  if (path.endsWith('.css') && !contentType.includes('text/css')) {
+    return false;
+  }
+  return true;
+}
+
+// Install: Precache non-HTML static icons/media resiliently and activate immediately
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Cache each asset individually so failure of one does not abort the rest
       await Promise.allSettled(
         PRECACHE_ASSETS.map((asset) =>
           cache.add(asset).catch((err) => {
@@ -47,16 +63,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Message: Support programmatic skipWaiting requests from update UI
+// Message: Support programmatic skipWaiting and cache invalidation on chunk recovery
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  if (!event.data) return;
+
+  if (event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  } else if (event.data.type === 'CLEAR_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('kits-eos'))
+            .map((key) => caches.delete(key))
+        )
+      )
+    );
   }
 });
 
-// Fetch: Strict security and network-first navigation
+// Fetch: Strict security and network-first HTML navigation (never serve stale HTML while online)
 self.addEventListener('fetch', (event) => {
-  // Only process GET requests
   if (event.request.method !== 'GET') {
     return;
   }
@@ -90,41 +117,37 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept version.json — allow native browser network fetch with cache-busting headers
-  if (url.origin === self.location.origin && url.pathname === '/version.json') {
+  // Never intercept version.json or sw.js — allow native browser network fetch
+  if (url.origin === self.location.origin && (url.pathname === '/version.json' || url.pathname === '/sw.js')) {
     return;
   }
 
-  // SPA Navigation requests: Fast Navigation Preload or Network-First with safe fallback
+  // SPA Navigation requests: Strict Network-First (never time out into stale HTML from an older build)
   if (event.request.mode === 'navigate') {
     event.respondWith(
       (async () => {
         try {
-          // 1. Check navigation preload response first
           const preloadResponse = await event.preloadResponse;
-          if (preloadResponse && preloadResponse.status === 200) {
-            const clone = preloadResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          if (preloadResponse && preloadResponse.ok) {
+            const ct = (preloadResponse.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('text/html')) {
+              const clone = preloadResponse.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)).catch(() => {});
+            }
             return preloadResponse;
           }
 
-          // 2. Fetch from network with a race timeout to protect against high TTFB
-          const fetchPromise = fetch(event.request).then((networkRes) => {
-            if (networkRes && networkRes.status === 200) {
+          const networkRes = await fetch(event.request, { cache: 'no-store' });
+          if (networkRes && networkRes.ok) {
+            const ct = (networkRes.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('text/html')) {
               const clone = networkRes.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone)).catch(() => {});
             }
-            return networkRes;
-          });
-
-          // Timeout network after 2.5s and fallback to cached shell
-          const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('Navigation network timeout')), 2500);
-          });
-
-          return await Promise.race([fetchPromise, timeoutPromise]);
+          }
+          return networkRes;
         } catch {
-          // Fast fallback to cached index.html or shell
+          // Offline fallback only when network genuinely fails
           const cachedIndex = await caches.match('/index.html');
           if (cachedIndex) return cachedIndex;
 
@@ -145,27 +168,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Hashed, immutable bundle assets in /assets/: Cache-first for instant repeat delivery
+  // 1. Hashed, immutable bundle assets in /assets/: Cache-first with strict content-type validation
   if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      caches.match(event.request).then((cachedResponse) => {
+      (async () => {
+        const cachedResponse = await caches.match(event.request);
         if (cachedResponse) {
-          return cachedResponse;
-        }
-        return fetch(event.request).then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const contentType = networkResponse.headers.get('content-type') || '';
-            // Do NOT cache HTML responses for JS/CSS assets (SPA rewrite fallback on 404)
-            if (!contentType.includes('text/html')) {
-              const responseClone = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => {
-                cache.put(event.request, responseClone);
-              });
-            }
+          if (isValidCachedAsset(url, cachedResponse)) {
+            return cachedResponse;
           }
-          return networkResponse;
-        });
-      })
+          // Evict any poisoned cache entry (e.g. HTML cached under an asset URL)
+          caches.open(CACHE_NAME).then((cache) => cache.delete(event.request)).catch(() => {});
+        }
+
+        const networkResponse = await fetch(event.request);
+        if (isValidCachedAsset(url, networkResponse)) {
+          const responseClone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone)).catch(() => {});
+        }
+        return networkResponse;
+      })()
     );
     return;
   }
@@ -179,22 +201,17 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response && response.status === 200) {
-            const contentType = response.headers.get('content-type') || '';
-            // Do NOT cache HTML responses for JS/CSS assets (SPA rewrite fallback on 404)
-            if ((url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) && contentType.includes('text/html')) {
-              return response;
-            }
+          if (isValidCachedAsset(url, response)) {
             const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone)).catch(() => {});
           }
           return response;
         })
         .catch(async () => {
           const cachedAsset = await caches.match(event.request);
-          if (cachedAsset) return cachedAsset;
+          if (cachedAsset && isValidCachedAsset(url, cachedAsset)) {
+            return cachedAsset;
+          }
 
           return new Response('', {
             status: 504,

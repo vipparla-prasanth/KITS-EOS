@@ -1,16 +1,18 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { 
-  initSessionLifecycle, 
-  startSession, 
-  endSession, 
+import {
+  initSessionLifecycle,
+  startSession,
+  endSession,
   triggerExpiry,
-  onSessionExpired, 
+  onSessionExpired,
   isSessionValid,
   RECOVERY_STORAGE_KEY,
   isRecoverySessionActive,
-  cleanupSessionNotifications
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { cleanupSessionNotifications } from '@kits-eos/shared/src/utils/notificationCleanup';
+import { clearNotificationCenterCache } from '@kits-eos/shared/src/components/NotificationCenter';
+import { CURRENT_PRIVACY_NOTICE_VERSION } from '@kits-eos/shared/src/utils/privacyNotice';
 import { SessionExpiryNotice } from '@kits-eos/shared/src/components/SessionExpiryNotice';
 import type { User as SupabaseUser, Session } from '@supabase/supabase-js';
 import { clearCachedDashboardData } from '../services/dashboardDataService';
@@ -104,9 +106,19 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [user, setUserRaw] = useState<SupabaseUser | null>(null);
+  const userRef = useRef<SupabaseUser | null>(null);
+  const setUser = (u: SupabaseUser | null) => {
+    userRef.current = u;
+    setUserRaw(u);
+  };
   const [session, setSession] = useState<Session | null>(null);
-  const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [profile, setProfileRaw] = useState<StudentProfile | null>(null);
+  const profileRef = useRef<StudentProfile | null>(null);
+  const setProfile = (p: StudentProfile | null) => {
+    profileRef.current = p;
+    setProfileRaw(p);
+  };
   const [deactivatedInfo, setDeactivatedInfo] = useState<DeactivatedAccountInfo | null>(null);
   const [suspendedInfo, setSuspendedInfo] = useState<SuspendedAccountInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,7 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const inFlightStatusCheck = useRef<Map<string, Promise<any>>>(new Map());
   const inFlightProfileFetch = useRef<Map<string, Promise<StudentProfile | null>>>(new Map());
 
-  const checkAccountStatus = async (currentUser: SupabaseUser | null) => {
+  const checkAccountStatus = useCallback(async (currentUser: SupabaseUser | null) => {
     // Phase 3: Guest / Unauthenticated guard: do not invoke authenticated-only RPC without valid session
     if (!currentUser || !currentUser.id || !isSessionValid()) {
       setDeactivatedInfo(null);
@@ -133,18 +145,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const checkPromise = (async () => {
       try {
-        // Fast-path: verify that an active access token is present before dispatching authenticated-only RPC
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (!sessionData?.session?.access_token) {
-          setDeactivatedInfo(null);
-          setSuspendedInfo(null);
-          return { deactivated: false, suspended: false };
-        }
-
         let { data, error } = await supabase.rpc('get_student_account_status');
 
         if (error && ((error as any).status === 401 || (error as any).code === 'PGRST303' || error.message?.includes('JWT') || error.message?.includes('expired'))) {
-          // Only attempt refresh if a refresh token is present
+          // Only inspect/refresh session when the RPC fails due to an auth/token issue
+          const { data: sessionData } = await supabase.auth.getSession();
           if (sessionData?.session?.refresh_token) {
             const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession().catch(() => ({ data: null, error: new Error('Refresh error') }));
             if (!refreshErr && refreshed?.session) {
@@ -210,9 +215,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     inFlightStatusCheck.current.set(currentUser.id, checkPromise);
     return checkPromise;
-  };
+  }, []);
 
-  const fetchProfile = async (userId: string): Promise<StudentProfile | null> => {
+  const fetchProfile = useCallback(async (userId: string): Promise<StudentProfile | null> => {
     if (inFlightProfileFetch.current.has(userId)) {
       return inFlightProfileFetch.current.get(userId)!;
     }
@@ -229,13 +234,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(data as StudentProfile);
           return data as StudentProfile;
         } else {
-          setProfile(null);
-          return null;
+          // If query failed due to network error, do not wipe existing loaded profile
+          if (!error) {
+            setProfile(null);
+          }
+          return profileRef.current;
         }
       } catch (e) {
         console.error('Failed to fetch student profile:', e);
-        setProfile(null);
-        return null;
+        return profileRef.current;
       } finally {
         inFlightProfileFetch.current.delete(userId);
       }
@@ -243,13 +250,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     inFlightProfileFetch.current.set(userId, fetchPromise);
     return fetchPromise;
-  };
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
 
     const unsubscribeExpiry = onSessionExpired(async (reason) => {
       if (reason === 'EXPIRED') {
+        clearCachedDashboardData();
+        clearNotificationCenterCache();
         try {
           await cleanupSessionNotifications({ timeoutMs: 2000 });
         } catch {
@@ -311,6 +320,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (newSession?.user) {
           if (!isSessionValid()) {
             startSession({ role: 'STUDENT' });
+          }
+          // If already authenticated with the same user and profile loaded, update session without triggering full page reload
+          if (userRef.current?.id === newSession.user.id && profileRef.current) {
+            setSession(newSession);
+            setUser(newSession.user);
+            setIsLoading(false);
+            return;
           }
           const [statusCheck, userProfile] = await Promise.all([
             checkAccountStatus(newSession.user),
@@ -434,7 +450,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const signIn = async (email: string, pass: string, targetRoute = '/dashboard') => {
+  const signIn = useCallback(async (email: string, pass: string, targetRoute = '/dashboard') => {
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
@@ -481,9 +497,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsAuthTransitioning(false);
       return { error: err };
     }
-  };
+  }, [checkAccountStatus, fetchProfile]);
 
-  const reactivateAccount = async (email: string) => {
+  const reactivateAccount = useCallback(async (email: string) => {
     try {
       const { data, error } = await supabase.rpc('student_reactivate_account', {
         p_email: email.trim()
@@ -495,24 +511,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setDeactivatedInfo(null);
-      if (user) {
-        await fetchProfile(user.id);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        await fetchProfile(activeUser.id);
       }
       return { error: null };
     } catch (err: any) {
       return { error: err };
     }
-  };
+  }, [fetchProfile]);
 
-  const clearDeactivatedInfo = () => {
+  const clearDeactivatedInfo = useCallback(() => {
     setDeactivatedInfo(null);
-  };
+  }, []);
 
-  const clearSuspendedInfo = () => {
+  const clearSuspendedInfo = useCallback(() => {
     setSuspendedInfo(null);
-  };
+  }, []);
 
-  const submitUnsuspensionRequest = async (message: string) => {
+  const submitUnsuspensionRequest = useCallback(async (message: string) => {
     try {
       const { data, error } = await supabase.rpc('student_submit_unsuspension_request', {
         p_message: message.trim()
@@ -523,22 +540,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.message || 'Failed to submit unsuspension request.');
       }
 
-      if (user) {
-        await checkAccountStatus(user);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        await checkAccountStatus(activeUser);
       }
       return { success: true, message: data?.message };
     } catch (err: any) {
       return { success: false, error: err };
     }
-  };
+  }, [checkAccountStatus]);
 
-  const refreshAccountStatus = async () => {
-    if (user) {
-      await checkAccountStatus(user);
+  const refreshAccountStatus = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (activeUser) {
+      await checkAccountStatus(activeUser);
     }
-  };
+  }, [checkAccountStatus]);
 
-  const signUp = async (email: string, pass: string, profileData: Omit<StudentProfile, 'user_id'>, targetRoute = '/dashboard') => {
+  const signUp = useCallback(async (email: string, pass: string, profileData: Omit<StudentProfile, 'user_id'>, targetRoute = '/dashboard') => {
     try {
       const cleanEmail = email.trim().toLowerCase();
       
@@ -555,7 +574,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           year_of_study: profileData.year_of_study,
           phone: profileData.phone.trim(),
           privacy_acknowledged: Boolean(profileData.privacy_acknowledged_at || (profileData as any).privacy_acknowledged),
-          privacy_notice_version: profileData.privacy_notice_version || '1.0',
+          privacy_notice_version: profileData.privacy_notice_version || CURRENT_PRIVACY_NOTICE_VERSION,
         }
       });
 
@@ -583,10 +602,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err: any) {
       return { error: err };
     }
-  };
+  }, [signIn]);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     clearCachedDashboardData();
+    clearNotificationCenterCache();
     try {
       await cleanupSessionNotifications({ timeoutMs: 2000 });
     } catch {
@@ -609,23 +629,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setDeactivatedInfo(null);
     setSuspendedInfo(null);
-  };
+  }, []);
 
-  const refreshProfile = async () => {
-    if (user) {
-      try {
-        const { data: { user: freshUser } } = await supabase.auth.getUser();
-        if (freshUser && isMountedRef.current) {
-          setUser(freshUser);
-        }
-      } catch (e) {
-        // non-blocking
+  const refreshProfile = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (activeUser) {
+      const [userRes] = await Promise.all([
+        supabase.auth.getUser().catch(() => null),
+        fetchProfile(activeUser.id),
+      ]);
+      const freshUser = userRes?.data?.user;
+      if (freshUser && isMountedRef.current) {
+        setUser(freshUser);
       }
-      await fetchProfile(user.id);
     }
-  };
+  }, [fetchProfile]);
 
-  const completeProfile = async (profileData: {
+  const completeProfile = useCallback(async (profileData: {
     full_name: string;
     roll_number: string;
     college: string;
@@ -652,7 +672,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         p_section: cleanSection || null,
         p_other_section: cleanOtherSection || null,
         p_privacy_acknowledged: Boolean(profileData.privacy_acknowledged),
-        p_privacy_notice_version: profileData.privacy_notice_version || '1.0',
+        p_privacy_notice_version: profileData.privacy_notice_version || CURRENT_PRIVACY_NOTICE_VERSION,
       };
       const { data, error } = await supabase.rpc('student_complete_profile', rpcPayload);
 
@@ -669,17 +689,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      if (user) {
-        await fetchProfile(user.id);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        await fetchProfile(activeUser.id);
       }
 
       return { success: true, error: null };
     } catch (err: any) {
       return { success: false, error: err };
     }
-  };
+  }, [fetchProfile]);
 
-  const assignInitialSection = async (
+  const assignInitialSection = useCallback(async (
     section: string,
     other_section?: string | null
   ): Promise<{ success: boolean; error: Error | null; code?: string; message?: string }> => {
@@ -707,40 +728,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      if (user) {
-        await fetchProfile(user.id);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        await fetchProfile(activeUser.id);
       }
 
       return { success: true, error: null, message: data?.message };
     } catch (err: any) {
       return { success: false, error: err };
     }
-  };
+  }, [fetchProfile]);
+
+  const authValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      session,
+      profile,
+      deactivatedInfo,
+      suspendedInfo,
+      isLoading,
+      isAuthTransitioning,
+      isRecoverySession,
+      signIn,
+      signUp,
+      signOut,
+      refreshProfile,
+      clearDeactivatedInfo,
+      clearSuspendedInfo,
+      reactivateAccount,
+      submitUnsuspensionRequest,
+      refreshAccountStatus,
+      completeProfile,
+      assignInitialSection,
+    }),
+    [
+      user,
+      session,
+      profile,
+      deactivatedInfo,
+      suspendedInfo,
+      isLoading,
+      isAuthTransitioning,
+      isRecoverySession,
+      signIn,
+      signUp,
+      signOut,
+      refreshProfile,
+      clearDeactivatedInfo,
+      clearSuspendedInfo,
+      reactivateAccount,
+      submitUnsuspensionRequest,
+      refreshAccountStatus,
+      completeProfile,
+      assignInitialSection,
+    ]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        session,
-        profile,
-        deactivatedInfo,
-        suspendedInfo,
-        isLoading,
-        isAuthTransitioning,
-        isRecoverySession,
-        signIn,
-        signUp,
-        signOut,
-        refreshProfile,
-        clearDeactivatedInfo,
-        clearSuspendedInfo,
-        reactivateAccount,
-        submitUnsuspensionRequest,
-        refreshAccountStatus,
-        completeProfile,
-        assignInitialSection,
-      }}
-    >
+    <AuthContext.Provider value={authValue}>
       <SessionExpiryNotice />
       {children}
     </AuthContext.Provider>

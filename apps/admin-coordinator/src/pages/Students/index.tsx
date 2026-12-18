@@ -33,9 +33,9 @@ import {
   Pencil,
   Save,
   ArrowRight,
-  UserCheck
 } from 'lucide-react';
 import { DEPARTMENTS } from '@kits-eos/shared';
+import { ParticipantsDirectoryView } from '../../components/participants/ParticipantsDirectoryView';
 
 // Authoritative account classification for Student Directory
 function getAccountCategory(student: StudentProfile) {
@@ -102,6 +102,7 @@ function mapDeleteErrorMessage(rawReason: string | undefined | null, hasProtecte
 }
 
 export function StudentsList() {
+  const [directoryTab, setDirectoryTab] = useState<'PARTICIPANTS' | 'ACCOUNTS'>('PARTICIPANTS');
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -260,29 +261,6 @@ export function StudentsList() {
       await loadReplacementRequests();
     } catch (err: any) {
       setReplacementModalError(err.message || 'Failed to update request.');
-    } finally {
-      setProcessingReplacementId(null);
-    }
-  };
-
-  const handleCompleteReplacement = async (requestId: string) => {
-    setProcessingReplacementId(requestId);
-    setReplacementModalError(null);
-    setReplacementModalSuccess(null);
-    try {
-      const notes = replacementAdminNotes[requestId] || '';
-      const { data, error } = await supabase.rpc('admin_complete_account_replacement', {
-        p_request_id: requestId,
-        p_admin_notes: notes.trim() || null,
-      });
-      if (error) throw error;
-      if (data && !data.success) throw new Error(data.message);
-
-      setReplacementModalSuccess(data?.message || 'Account replacement completed successfully.');
-      await loadReplacementRequests();
-      await fetchStudents();
-    } catch (err: any) {
-      setReplacementModalError(err.message || 'Failed to complete replacement.');
     } finally {
       setProcessingReplacementId(null);
     }
@@ -998,10 +976,41 @@ export function StudentsList() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-20 font-sans">
-      <PageHeader
-        title="Student Directory & Accounts"
-        description="Search registered students, inspect historical event participations, reset credentials, and manage account lifecycle."
-      />
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <PageHeader
+          title="Participants & Student Directory"
+          description="Discover every solo and team participant across events (including non-account teammates) or manage student EOS accounts."
+        />
+        <div className="inline-flex bg-gray-100 p-1 rounded-2xl border border-gray-200 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setDirectoryTab('PARTICIPANTS')}
+            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              directoryTab === 'PARTICIPANTS'
+                ? 'bg-kits-red text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            All Event Participants
+          </button>
+          <button
+            type="button"
+            onClick={() => setDirectoryTab('ACCOUNTS')}
+            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              directoryTab === 'ACCOUNTS'
+                ? 'bg-kits-blue text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            Student EOS Accounts
+          </button>
+        </div>
+      </div>
+
+      {directoryTab === 'PARTICIPANTS' ? (
+        <ParticipantsDirectoryView mode="ADMIN" />
+      ) : (
+        <>
 
       {/* Notifications */}
       {deleteSuccess && (
@@ -1183,7 +1192,7 @@ export function StudentsList() {
       ) : (
         <div className="bg-white rounded-3xl border border-gray-200 shadow-2xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table id="admin-students-table" className="min-w-full divide-y divide-gray-200 text-left text-xs">
+            <table id="admin-students-table" className="min-w-[750px] w-full divide-y divide-gray-200 text-left text-xs">
               <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] font-extrabold tracking-wider">
                 <tr>
                   <th scope="col" className="px-4 py-3.5 w-10 text-center">
@@ -1484,6 +1493,8 @@ export function StudentsList() {
           </div>
         </div>
       )}
+        </>
+      )}
 
       {/* =========================================================================
           SAFE BULK / SINGLE DELETE MODAL
@@ -1654,7 +1665,7 @@ export function StudentsList() {
           ========================================================================= */}
       {selectedStudent && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-end p-0 modal-overlay-animate">
-          <div className="bg-white h-full max-w-md w-full p-6 space-y-6 shadow-2xl border-l border-gray-200 overflow-y-auto relative animate-slide-left">
+          <div className="bg-white h-full max-w-md w-full p-4 sm:p-6 space-y-4 sm:space-y-6 shadow-2xl border-l border-gray-200 overflow-y-auto relative animate-slide-left">
             <div className="flex items-center justify-between border-b border-gray-100 pb-4">
               <div>
                 <h3 className="text-sm font-black uppercase text-gray-900 tracking-tight">
@@ -2019,7 +2030,7 @@ export function StudentsList() {
           ========================================================================= */}
       {suspendModal.open && suspendModal.student && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-red-200 shadow-2xl max-w-md w-full p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-3xl border border-red-200 shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-5 w-5 text-kits-red" />
@@ -2117,7 +2128,7 @@ export function StudentsList() {
           ========================================================================= */}
       {unsuspendModal.open && unsuspendModal.student && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-emerald-200 shadow-2xl max-w-md w-full p-6 space-y-5 animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-3xl border border-emerald-200 shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-5 w-5 text-emerald-600" />
@@ -2633,6 +2644,9 @@ export function StudentsList() {
                         <p className="text-[11px] text-gray-500 font-medium">
                           {req.student_department} • {req.student_college} • Submitted {formatDateTime12h(req.created_at)}
                         </p>
+                        <p className="text-[10px] font-mono text-gray-400 mt-0.5">
+                          Student ID: {req.student_id}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -2640,18 +2654,15 @@ export function StudentsList() {
                           req.status === 'PENDING' ? 'bg-amber-50 text-amber-800 border-amber-200' :
                           req.status === 'APPROVED' ? 'bg-blue-50 text-blue-800 border-blue-200' :
                           req.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                          req.status === 'REJECTED' ? 'bg-red-50 text-red-800 border-red-200' :
                           'bg-gray-100 text-gray-700 border-gray-200'
                         }`}>
-                          {req.status}
+                          {req.status === 'APPROVED' ? 'Approved — Awaiting Student Confirmation' : req.status}
                         </span>
 
-                        {req.new_identity_ready ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="Student has created and verified new account in Auth">
-                            Target Auth Verified
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-50 text-slate-500 border border-slate-200" title="Target email is not yet registered or verified in Auth">
-                            Target Auth Pending
+                        {req.switched_back_at && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200" title={`Student initiated email rollback on ${formatDateTime12h(req.switched_back_at)}`}>
+                            Switched Back
                           </span>
                         )}
                       </div>
@@ -2662,6 +2673,11 @@ export function StudentsList() {
                       <span className="text-slate-600 line-through">{req.current_email}</span>
                       <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
                       <span className="font-bold text-gray-900">{req.requested_new_email}</span>
+                      {req.confirmed_new_email && req.confirmed_new_email !== req.requested_new_email && (
+                        <span className="text-[10px] text-emerald-700 font-sans font-bold">
+                          (Confirmed: {req.confirmed_new_email})
+                        </span>
+                      )}
                     </div>
 
                     {/* Student Justification */}
@@ -2693,52 +2709,63 @@ export function StudentsList() {
                             type="button"
                             disabled={processingReplacementId === req.id}
                             onClick={() => handleReviewReplacement(req.id, 'APPROVE')}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-blue-700 border border-blue-200 hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-kits-blue text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer shadow-2xs"
                           >
                             Approve Request
                           </button>
-                          {req.new_identity_ready && (
-                            <button
-                              type="button"
-                              disabled={processingReplacementId === req.id}
-                              onClick={() => handleCompleteReplacement(req.id)}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-kits-red text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer shadow-2xs flex items-center gap-1"
-                              title="Migrates student profile, registrations, and certificates to verified target account"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              <span>Complete Replacement</span>
-                            </button>
-                          )}
                         </div>
                       </div>
                     )}
 
                     {req.status === 'APPROVED' && (
-                      <div className="pt-2 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <p className="text-[11px] text-blue-800">
-                          {req.new_identity_ready ? (
-                            <span className="font-semibold text-emerald-800">Target identity is verified and ready for migration.</span>
-                          ) : (
-                            <span>Waiting for student to sign up and verify with <strong className="font-mono">{req.requested_new_email}</strong>.</span>
-                          )}
-                        </p>
-                        <button
-                          type="button"
-                          disabled={processingReplacementId === req.id || !req.new_identity_ready}
-                          onClick={() => handleCompleteReplacement(req.id)}
-                          className="px-4 py-2 rounded-xl text-xs font-black bg-kits-blue text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-2xs flex items-center gap-1.5"
-                          title={req.new_identity_ready ? "Execute atomic account replacement" : "Disabled: Student has not yet signed up or verified the new email"}
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          <span>Finalize Replacement</span>
-                        </button>
+                      <div className="pt-2 border-t border-gray-100 space-y-1.5">
+                        <div className="p-2.5 bg-blue-50/70 border border-blue-200/70 rounded-xl text-xs text-blue-900">
+                          <span className="font-bold">Awaiting Student Confirmation:</span> The student will be prompted to accept replacement terms and confirm their new email in their student portal. No external sign-up is required.
+                        </div>
+                        {req.admin_notes && (
+                          <p className="text-[11px] text-gray-500">
+                            Admin Note: <span className="font-medium text-gray-700">{req.admin_notes}</span>
+                          </p>
+                        )}
                       </div>
                     )}
 
-                    {(req.status === 'COMPLETED' || req.status === 'REJECTED') && req.admin_notes && (
-                      <p className="text-[11px] text-gray-500 pt-1 border-t border-gray-100">
-                        Admin Note: <span className="font-medium text-gray-700">{req.admin_notes}</span>
-                      </p>
+                    {req.status === 'COMPLETED' && (
+                      <div className="pt-2 border-t border-gray-100 space-y-1 text-[11px] text-gray-600">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span>
+                            Completed on: <strong className="text-gray-900">{formatDateTime12h(req.completed_at)}</strong>
+                          </span>
+                          {req.terms_version && (
+                            <span className="text-[10px] text-gray-400">
+                              Terms v{req.terms_version} accepted {formatDateTime12h(req.terms_accepted_at || req.completed_at)}
+                            </span>
+                          )}
+                        </div>
+                        {req.switched_back_at && (
+                          <p className="text-amber-800 font-bold text-[10.5px]">
+                            Student switched back to previous email on {formatDateTime12h(req.switched_back_at)}.
+                          </p>
+                        )}
+                        {req.admin_notes && (
+                          <p className="text-gray-500">
+                            Admin Note: <span className="font-medium text-gray-700">{req.admin_notes}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {req.status === 'REJECTED' && (
+                      <div className="pt-2 border-t border-gray-100 space-y-1 text-[11px] text-gray-600">
+                        <p>
+                          Rejected on: <strong className="text-gray-900">{formatDateTime12h(req.reviewed_at)}</strong>
+                        </p>
+                        {req.admin_notes && (
+                          <p className="text-gray-500">
+                            Reason / Admin Note: <span className="font-medium text-red-700">{req.admin_notes}</span>
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 ))

@@ -123,9 +123,40 @@ export function prepareEligibleStudentsForExport(
     }
   }
 
-  // 3. Natural alphanumeric sort by roll number
+  // 3. Authoritative sort: Highest score -> Lowest score with stable tie-breaking
   const uniqueList = Array.from(dedupMap.values());
-  uniqueList.sort((a, b) => naturalCompareRollNumbers(a.roll_number, b.roll_number));
+  uniqueList.sort((a, b) => {
+    const rawA = (a as any).academic_score ?? (a as any).score;
+    const rawB = (b as any).academic_score ?? (b as any).score;
+    const scoreA = typeof rawA === 'number' && !isNaN(rawA) ? rawA : Number(rawA) || 0;
+    const scoreB = typeof rawB === 'number' && !isNaN(rawB) ? rawB : Number(rawB) || 0;
+
+    // Primary sort: Total obtained score descending
+    if (Math.abs(scoreB - scoreA) > 1e-6) {
+      return scoreB - scoreA;
+    }
+
+    // Secondary sort: Official tie-breaker (fastest total response time)
+    const timeA = Number(a.total_response_time_seconds || 0);
+    const timeB = Number(b.total_response_time_seconds || 0);
+    if (Math.abs(timeA - timeB) > 1e-4) {
+      return timeA - timeB;
+    }
+
+    // Tertiary sort: Submission timestamp ascending (earlier submission first)
+    const submitA = a.submitted_at ? new Date(a.submitted_at).getTime() : 0;
+    const submitB = b.submitted_at ? new Date(b.submitted_at).getTime() : 0;
+    if (submitA !== submitB) {
+      return submitA - submitB;
+    }
+
+    // Quaternary sort: Candidate registration / roll number
+    const rollCmp = naturalCompareRollNumbers(a.roll_number, b.roll_number);
+    if (rollCmp !== 0) return rollCmp;
+
+    // Quinary sort: Candidate name
+    return (a.student_name || '').localeCompare(b.student_name || '');
+  });
 
   return uniqueList;
 }
@@ -215,7 +246,13 @@ export async function createAssessmentResultsWorkbook(
       })
     : 'N/A';
 
-  row2Cell.value = `Status: ${assessment.status || 'CLOSED'}   |   Total Marks: ${totalPoints}   |   Passing Criteria: ${passingPercentage}% (≥ ${passingThresholdMarks.toFixed(2)} Marks)   |   Concluded: ${formattedEndTime}`;
+  const accessModeLabel =
+    assessment.access_mode === 'GUEST'
+      ? assessment.guest_validation_mode === 'ROSTER_VALIDATED'
+        ? 'Guest / Public (Roster-Validated)'
+        : 'Guest / Public (Open Access)'
+      : 'Authenticated';
+  row2Cell.value = `Status: ${assessment.status || 'CLOSED'}   |   Total Marks: ${totalPoints}   |   Passing Criteria: ${passingPercentage}% (≥ ${passingThresholdMarks.toFixed(2)} Marks)   |   Concluded: ${formattedEndTime}   |   Access Mode: ${accessModeLabel}`;
   row2Cell.fill = {
     type: 'pattern',
     pattern: 'solid',

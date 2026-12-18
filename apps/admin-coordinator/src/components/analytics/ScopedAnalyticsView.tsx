@@ -63,7 +63,11 @@ export interface ScopeSummaryStats {
   total_categories: number;
   total_sub_events: number;
   total_registrations: number;
+  individual_registrations?: number;
+  team_registrations?: number;
   total_participants: number;
+  individual_participants?: number;
+  team_participants?: number;
   total_attended: number;
   overall_attendance_percentage: number;
   total_revenue: number;
@@ -140,26 +144,26 @@ export function ScopedAnalyticsView({
           <p className="text-2xl font-black text-gray-900 font-mono">
             {summary?.total_registrations || 0}
           </p>
-          <span className="text-[10px] text-gray-500 font-bold block">
-            Across {summary?.total_sub_events || 0} Sub-Events
+          <span className="text-[10px] text-gray-600 font-bold block">
+            {summary?.individual_registrations ?? 0} Individual • {summary?.team_registrations ?? 0} Team
           </span>
         </div>
 
-        {/* Card 2: Participant Slots */}
+        {/* Card 2: Total Actual Participants */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs space-y-1">
           <div className="flex items-center justify-between text-gray-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">Participant Slots</span>
+            <span className="text-[10px] font-black uppercase tracking-wider">Actual Participants</span>
             <Layers className="h-4 w-4 text-kits-blue" />
           </div>
           <p className="text-2xl font-black text-gray-900 font-mono">
             {summary?.total_participants || 0}
           </p>
           <div className="text-[10px] leading-tight space-y-0.5">
-            <span className="text-gray-500 font-bold block">
-              Operational entries across {summary?.total_sub_events ?? 0} Sub-Events
+            <span className="text-gray-600 font-bold block">
+              {summary?.individual_participants ?? 0} Solo • {summary?.team_participants ?? 0} Team Members
             </span>
             <span className="text-kits-blue font-extrabold block">
-              {summary?.total_participants ?? 0} Participant Slots
+              Across {summary?.total_sub_events ?? 0} Sub-Events
             </span>
           </div>
         </div>

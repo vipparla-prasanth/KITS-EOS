@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { getDynamicOAuthRedirectUrl, consumeSessionExpiredNotice } from '@kits-eos/shared';
+import { getDynamicOAuthRedirectUrl } from '@kits-eos/shared/src/utils/authRedirect';
+import { consumeSessionExpiredNotice } from '@kits-eos/shared/src/utils/sessionLifecycle';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { setCoordinatorSession, getCoordinatorSession } from '../utils/coordinatorSession';
@@ -72,10 +73,13 @@ export function Login() {
       if (role === 'ADMIN' && status === 'ACTIVE' && isAllowlisted) {
         sessionStorage.removeItem('kits_eos_oauth_intent');
         navigate('/admin', { replace: true });
+      } else if (role === 'COORDINATOR' && status === 'ACTIVE') {
+        sessionStorage.removeItem('kits_eos_oauth_intent');
+        navigate('/coordinator', { replace: true });
       } else if (role === 'PAYMENT_MANAGER' && status === 'ACTIVE') {
         sessionStorage.removeItem('kits_eos_oauth_intent');
         navigate('/payment-management', { replace: true });
-      } else if (profileState === 'RESOLVED' && (role !== 'ADMIN' || !isAllowlisted) && role !== 'PAYMENT_MANAGER') {
+      } else if (profileState === 'RESOLVED' && (role !== 'ADMIN' || !isAllowlisted) && role !== 'COORDINATOR' && role !== 'PAYMENT_MANAGER') {
         const hasIntent = sessionStorage.getItem('kits_eos_oauth_intent') === 'admin_login';
         if (hasIntent) {
           sessionStorage.removeItem('kits_eos_oauth_intent');
@@ -89,7 +93,10 @@ export function Login() {
     try {
       setAdminLoading(true);
       sessionStorage.setItem('kits_eos_oauth_intent', 'admin_login');
-      const redirectUrl = getDynamicOAuthRedirectUrl('/admin');
+      const redirectUrl = getDynamicOAuthRedirectUrl({
+        targetPath: '/auth/callback',
+        appType: 'admin-coordinator',
+      });
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -109,7 +116,9 @@ export function Login() {
   };
 
   const handleContinueToPortal = () => {
-    if (role === 'PAYMENT_MANAGER') {
+    if (role === 'COORDINATOR') {
+      navigate('/coordinator');
+    } else if (role === 'PAYMENT_MANAGER') {
       navigate('/payment-management');
     } else {
       navigate('/admin');
@@ -127,18 +136,49 @@ export function Login() {
     setCoordStatusMessage(null);
 
     try {
+      const cleanUsername = coordUsername.trim();
+      const cleanPassword = coordPassword.trim();
+
+      // Clear any leftover expired Admin JWT so Supabase Edge Functions and RPCs do not hit 401 JWT expired
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const session = sessionData?.session;
+        if (session?.expires_at && session.expires_at <= Math.floor(Date.now() / 1000)) {
+          await supabase.auth.signOut({ scope: 'local' });
+        }
+      } catch {
+        // ignore session cleanup errors
+      }
+
       let { data, error } = await supabase.functions.invoke('coordinator-login', {
         body: {
-          username: coordUsername.trim(),
-          password: coordPassword
+          username: cleanUsername,
+          password: cleanPassword
         }
       });
 
-      // Fallback: If edge function fails or coordinator is standalone assessment coordinator, try coordinator_assessment_login RPC
-      if (error || !data?.success) {
+      let parsedEdgeErrorMsg: string | null = null;
+      let edgeHttpStatus: number | null = null;
+      if (error && (error as any).context) {
+        edgeHttpStatus = Number((error as any).context?.status || 0) || null;
+        try {
+          const body = await (error as any).context.json();
+          if (body?.error?.message) {
+            parsedEdgeErrorMsg = body.error.message;
+          }
+        } catch {
+          // ignore non-JSON body
+        }
+      }
+
+      // Only fall back to DB RPC if the Edge Function could not be reached or failed with 404/5xx
+      const isEdgeAuthRejection = edgeHttpStatus === 400 || edgeHttpStatus === 401 || edgeHttpStatus === 403;
+      if ((error || !data?.success) && !isEdgeAuthRejection) {
         try {
           const { assessmentService } = await import('@kits-eos/shared/src/api/assessmentService');
-          const rpcRes = await assessmentService.coordinatorAssessmentLogin(coordUsername, coordPassword);
+          const rpcRes = await assessmentService.coordinatorAssessmentLogin(cleanUsername, cleanPassword, {
+            skipEdgeFallback: true,
+          });
           if (!rpcRes.error && rpcRes.data?.success) {
             data = rpcRes.data;
             error = null;
@@ -149,19 +189,7 @@ export function Login() {
       }
 
       if (error || !data?.success) {
-        let errMsg = 'Invalid credentials. Please check your username and password.';
-        if (error && (error as any).context) {
-          try {
-            const body = await (error as any).context.json();
-            if (body?.error?.message) {
-              errMsg = body.error.message;
-            }
-          } catch {
-            // fallback
-          }
-        } else if (data?.error?.message) {
-          errMsg = data.error.message;
-        }
+        let errMsg = parsedEdgeErrorMsg || data?.error?.message || 'Invalid credentials. Please check your username and password.';
 
         // Never expose raw technical non-2xx Edge Function messages to end users
         if (

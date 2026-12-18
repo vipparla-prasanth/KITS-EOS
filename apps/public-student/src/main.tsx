@@ -3,18 +3,20 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
+import {
+  attemptChunkErrorRecovery,
+  hasAttemptedChunkRecovery,
+} from './utils/chunkRecovery.ts'
 
-
-// Auto-recover from stale dynamic chunk imports following new deployments
+// Controlled once-only recovery from stale dynamic chunk imports following new deployments
 window.addEventListener('vite:preloadError', (event) => {
-  console.warn('[Vite] Stale chunk detected after deployment, reloading...', event);
-  const key = 'kits_student_chunk_reload_ts';
-  const lastReload = Number(sessionStorage.getItem(key) || '0');
-  const now = Date.now();
-  if (now - lastReload > 8000) {
-    sessionStorage.setItem(key, String(now));
-    window.location.reload();
+  const payload = event.payload;
+  if (hasAttemptedChunkRecovery()) {
+    console.error('[Vite] Chunk preload failed after recovery reload; rendering fallback UI.', payload ?? event);
+    return;
   }
+  console.warn('[Vite] Stale chunk detected after deployment, clearing cache and reloading once...', payload ?? event);
+  void attemptChunkErrorRecovery('vite:preloadError', payload);
 });
 
 createRoot(document.getElementById('root')!).render(
@@ -29,6 +31,9 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
       .catch((err) => {
         console.warn('[PWA] Service worker registration error (non-fatal):', err);
       });

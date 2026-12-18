@@ -188,6 +188,58 @@ describe('StudentCertificates Query & Schema Alignment Contract', () => {
       expect(achievements.map((c) => c.id)).toEqual(['cert-2', 'cert-3']);
     });
 
+    it('excludes REVOKED certificates from active participation, achievement, and total counts', () => {
+      const withRevoked = [
+        ...mockCertificates,
+        {
+          id: 'cert-revoked-1',
+          certificateCode: 'KITS-EOS-CERT-9999999999',
+          type: 'WINNER',
+          status: 'REVOKED',
+          issuedAt: '2026-10-25T16:00:00Z',
+          subEventId: 'sub-4',
+          subEventName: 'Code Sprint',
+          eventName: 'TechFest',
+          categoryName: 'Coding',
+          studentName: 'Alice',
+          rollNumber: '21JR1A0501',
+          department: 'CSE',
+          college: 'KITS',
+          year: 3,
+          isTeam: false,
+          teamName: 'Solo Participant',
+          attendanceVerified: true,
+        },
+        {
+          id: 'cert-revoked-2',
+          certificateCode: 'KITS-EOS-CERT-8888888888',
+          type: 'PARTICIPANT',
+          status: 'REVOKED',
+          issuedAt: '2026-10-25T16:00:00Z',
+          subEventId: 'sub-5',
+          subEventName: 'Quiz',
+          eventName: 'TechFest',
+          categoryName: 'General',
+          studentName: 'Alice',
+          rollNumber: '21JR1A0501',
+          department: 'CSE',
+          college: 'KITS',
+          year: 3,
+          isTeam: false,
+          teamName: 'Solo Participant',
+          attendanceVerified: false,
+        },
+      ];
+
+      const activeCerts = withRevoked.filter((c) => c.status !== 'REVOKED');
+      expect(activeCerts).toHaveLength(4);
+      expect(activeCerts.some((c) => c.status === 'REVOKED')).toBe(false);
+      expect(activeCerts.filter((c) => c.type === 'PARTICIPANT')).toHaveLength(2);
+      expect(
+        activeCerts.filter((c) => (c.type === 'WINNER' || c.type === 'RUNNER' || c.type === 'THIRD_PLACE') && c.status === 'UNLOCKED')
+      ).toHaveLength(2);
+    });
+
     it('preserves existing certificate types without requiring or referencing RANK_AWARD', () => {
       const validTypes = new Set(['WINNER', 'RUNNER', 'THIRD_PLACE', 'PARTICIPANT']);
       for (const cert of mockCertificates) {

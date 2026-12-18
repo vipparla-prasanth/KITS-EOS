@@ -74,4 +74,64 @@ describe('StudentNavbar Responsive Truncation and Overflow Constraints', () => {
       expect(navClasses).toContain('min-w-0');
     });
   });
+
+  describe('Portal Navigation Scope & Gallery Segregation Contract', () => {
+    it('ensures authenticated student navigation contract strictly excludes Gallery', () => {
+      // Authenticated student navigation items
+      const authenticatedNavRoutes = [
+        '/dashboard',
+        '/events',
+        '/my-registrations',
+        '/attendance',
+        '/certificates',
+        '/assessments',
+      ];
+
+      expect(authenticatedNavRoutes).not.toContain('/gallery');
+      expect(authenticatedNavRoutes).toContain('/dashboard');
+      expect(authenticatedNavRoutes).toContain('/assessments');
+    });
+
+    it('ensures public website navigation contract strictly includes Gallery', () => {
+      // Public website navigation items
+      const publicNavRoutes = [
+        '/',
+        '/about-keos',
+        '/events',
+        '/assessments',
+        '/gallery',
+        '/verify-certificate',
+      ];
+
+      expect(publicNavRoutes).toContain('/gallery');
+      expect(publicNavRoutes).toContain('/events');
+    });
+
+    it('verifies StudentNavbar source code segregates gallery to unauthenticated state only', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const navbarSourcePath = path.resolve(__dirname, 'StudentNavbar.tsx');
+      const source = fs.readFileSync(navbarSourcePath, 'utf8');
+
+      // 1. Desktop Nav: split by navigation tags
+      const desktopNavSection = source.split('<nav className="hidden xl:flex')[1]?.split('</nav>')[0] || '';
+      const [desktopAuthSection, desktopPublicSection] = desktopNavSection.split(') : (');
+
+      expect(desktopAuthSection).not.toContain('to="/gallery"');
+      expect(desktopAuthSection).not.toContain('Gallery');
+
+      expect(desktopPublicSection).toContain('to="/gallery"');
+      expect(desktopPublicSection).toContain('Gallery');
+
+      // 2. Mobile Drawer Nav: split at mobile menu container
+      const mobileDrawerSection = source.split('{mobileMenuOpen && (')[1] || '';
+      const [mobileAuthSection, mobilePublicSection] = mobileDrawerSection.split(') : (');
+
+      expect(mobileAuthSection).not.toContain('to="/gallery"');
+      expect(mobileAuthSection).not.toContain('Photo Gallery');
+
+      expect(mobilePublicSection).toContain('to="/gallery"');
+      expect(mobilePublicSection).toContain('Photo Gallery');
+    });
+  });
 });

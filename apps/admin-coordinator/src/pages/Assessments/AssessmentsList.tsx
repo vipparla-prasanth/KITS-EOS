@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   GraduationCap,
   Plus,
@@ -14,19 +14,43 @@ import {
   Radio,
   CheckCircle2,
   BarChart3,
+  Building2,
+  RotateCcw,
 } from 'lucide-react';
-import { assessmentService, type Assessment, type AssessmentStatus } from '@kits-eos/shared';
+import {
+  assessmentService,
+  formatTargetAudience,
+  ALL_DEPARTMENTS_OPTION,
+  ALL_YEARS_OPTION,
+  ALL_SECTIONS_OPTION,
+  ASSESSMENT_DEPARTMENTS,
+  matchesCohortDepartment,
+  matchesCohortYear,
+  matchesCohortSection,
+  type Assessment,
+  type AssessmentStatus,
+  EvalixLogo,
+} from '@kits-eos/shared';
 import { AssessmentDeleteModal } from '../../components/assessments/AssessmentDeleteModal';
+import { getAdminAccessModeLabel } from '../../components/assessments/GuestValidationConfigPanel';
+import { AudienceFilterBar, type AudienceFilterValues } from '../../components/assessments/AudienceFilterBar';
 
 export function AssessmentsList() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AssessmentStatus | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [cohortFilter, setCohortFilter] = useState<AudienceFilterValues>({
+    department: 'ALL',
+    year: 'ALL',
+    section: 'ALL',
+  });
   const [selectedAsmForDelete, setSelectedAsmForDelete] = useState<Assessment | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const loadAssessments = async () => {
     setLoading(true);
@@ -43,29 +67,85 @@ export function AssessmentsList() {
     }
   };
 
+  const handleRestoreAssessment = async (asm: Assessment) => {
+    if (!window.confirm(`Restore assessment "${asm.title}"? It will return to DRAFT or CLOSED status without losing questions, settings, attempts, or history.`)) {
+      return;
+    }
+    setRestoringId(asm.id);
+    setError(null);
+    try {
+      const { data, error: err } = await assessmentService.restoreAssessment(asm.id);
+      if (err) throw err;
+      setSuccessNotice(data?.message || `Assessment "${asm.title}" successfully restored to ${data?.status || 'manageable'} state.`);
+      await loadAssessments();
+    } catch (err: any) {
+      console.error('Failed to restore assessment:', err);
+      setError(err.message || 'Failed to restore assessment.');
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
   useEffect(() => {
     loadAssessments();
   }, []);
+
+  useEffect(() => {
+    if ((location.state as any)?.notice) {
+      setSuccessNotice((location.state as any).notice);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state]);
 
   const isArchived = (asm: Assessment) => asm.status === 'ARCHIVED' || Boolean((asm as any).is_deleted);
 
   const filteredAssessments = assessments.filter((asm) => {
     const matchesTab =
       activeTab === 'ALL'
-        ? !isArchived(asm)
+        ? true
         : activeTab === 'ARCHIVED'
         ? isArchived(asm)
-        : asm.status === activeTab && !isArchived(asm);
+        : activeTab === 'DRAFT'
+        ? asm.status === 'DRAFT' && !isArchived(asm)
+        : activeTab === 'PUBLISHED'
+        ? asm.status === 'PUBLISHED' && !isArchived(asm)
+        : activeTab === 'CLOSED'
+        ? asm.status === 'CLOSED' && !isArchived(asm)
+        : false;
 
     const matchesSearch =
       searchQuery.trim() === '' ||
       asm.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      asm.description?.toLowerCase().includes(searchQuery.toLowerCase());
+      asm.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      asm.conducted_by?.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchesTab && matchesSearch;
+    const matchesCohort =
+      (cohortFilter.department === 'ALL' ||
+        asm.eligible_department === ALL_DEPARTMENTS_OPTION ||
+        !asm.eligible_department ||
+        matchesCohortDepartment(asm.eligible_department, cohortFilter.department)) &&
+      (cohortFilter.year === 'ALL' ||
+        asm.eligible_year === ALL_YEARS_OPTION ||
+        !asm.eligible_year ||
+        matchesCohortYear(asm.eligible_year, cohortFilter.year)) &&
+      (cohortFilter.section === 'ALL' ||
+        asm.eligible_section === ALL_SECTIONS_OPTION ||
+        !asm.eligible_section ||
+        (Array.isArray(asm.eligible_sections) &&
+          asm.eligible_sections.some((s) => matchesCohortSection(s, cohortFilter.section))) ||
+        matchesCohortSection(asm.eligible_section, cohortFilter.section));
+
+    return matchesTab && matchesSearch && matchesCohort;
   });
 
-  const getStatusBadge = (status: AssessmentStatus) => {
+  const getStatusBadge = (status: AssessmentStatus, isSoftDeleted?: boolean) => {
+    if (isSoftDeleted || status === 'ARCHIVED') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 border border-gray-300">
+          {isSoftDeleted && status !== 'ARCHIVED' ? 'Archived (Soft Deleted)' : 'Archived'}
+        </span>
+      );
+    }
     switch (status) {
       case 'DRAFT':
         return (
@@ -86,18 +166,13 @@ export function AssessmentsList() {
             Closed
           </span>
         );
-      case 'ARCHIVED':
-        return (
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 border border-gray-300">
-            Archived
-          </span>
-        );
+      default:
+        return null;
     }
   };
 
-  // Metrics: Count only active non-archived examinations for primary KPIs
-  const activeAssessments = assessments.filter((a) => !isArchived(a));
-  const totalCount = activeAssessments.length;
+  // Metrics: Count all assessments across all tabs
+  const totalCount = assessments.length;
   const publishedCount = assessments.filter((a) => a.status === 'PUBLISHED' && !isArchived(a)).length;
   const draftCount = assessments.filter((a) => a.status === 'DRAFT' && !isArchived(a)).length;
   const closedCount = assessments.filter((a) => a.status === 'CLOSED' && !isArchived(a)).length;
@@ -108,14 +183,12 @@ export function AssessmentsList() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-kits-red/10 rounded-xl">
-              <GraduationCap className="w-6 h-6 text-kits-red" />
-            </div>
+          <div className="flex items-center space-x-3.5">
+            <EvalixLogo size="lg" variant="emblem" shape="rounded" bordered />
             <div>
               <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Assessments & Examinations</h1>
               <p className="text-sm text-gray-500">
-                Author, schedule, proctor, and review automated multiple-choice and true/false examinations.
+                Author, schedule, proctor, and review automated examinations on KITSA-EVALIX.
               </p>
             </div>
           </div>
@@ -155,7 +228,7 @@ export function AssessmentsList() {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">Total Exams</p>
           <p className="text-3xl font-extrabold text-gray-900 mt-1">{totalCount}</p>
@@ -171,6 +244,10 @@ export function AssessmentsList() {
         <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Concluded</p>
           <p className="text-3xl font-extrabold text-blue-600 mt-1">{closedCount}</p>
+        </div>
+        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Archived</p>
+          <p className="text-3xl font-extrabold text-gray-600 mt-1">{archivedCount}</p>
         </div>
       </div>
 
@@ -225,6 +302,17 @@ export function AssessmentsList() {
           </div>
         </div>
 
+        {/* Dynamic Audience Filters (Phase 5) */}
+        <AudienceFilterBar
+          values={cohortFilter}
+          onChange={setCohortFilter}
+          data={assessments}
+          departmentsList={[...ASSESSMENT_DEPARTMENTS]}
+          totalFilteredCount={filteredAssessments.length}
+          totalCount={assessments.length}
+          compact
+        />
+
         {error && (
           <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-center space-x-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -234,11 +322,31 @@ export function AssessmentsList() {
 
         {/* Assessment Cards List */}
         {loading ? (
-          <div className="py-16 text-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-3 border-kits-red border-t-transparent mx-auto" />
-            <p className="mt-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">
-              Loading assessment records...
-            </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" role="status" aria-busy="true">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="bg-white rounded-3xl border border-gray-200/90 p-6 shadow-2xs space-y-4 motion-safe:animate-pulse"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="h-6 w-24 bg-gray-200 rounded-lg" />
+                  <div className="h-4 w-16 bg-gray-100 rounded-md" />
+                </div>
+                <div className="space-y-2">
+                  <div className="h-5 w-3/4 bg-gray-200 rounded-lg" />
+                  <div className="h-3.5 w-1/2 bg-gray-100 rounded-md" />
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-2">
+                  <div className="h-10 bg-gray-50 rounded-xl" />
+                  <div className="h-10 bg-gray-50 rounded-xl" />
+                  <div className="h-10 bg-gray-50 rounded-xl" />
+                </div>
+                <div className="pt-4 border-t border-gray-100 flex justify-between items-center">
+                  <div className="h-4 w-28 bg-gray-100 rounded" />
+                  <div className="h-8 w-24 bg-gray-200 rounded-xl" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : filteredAssessments.length === 0 ? (
           <div className="py-16 text-center border-2 border-dashed border-gray-200 rounded-xl">
@@ -276,9 +384,18 @@ export function AssessmentsList() {
                     <h3 className="text-base font-bold text-gray-900 truncate hover:text-kits-red transition">
                       {asm.title}
                     </h3>
-                    {getStatusBadge(asm.status)}
+                    {getStatusBadge(asm.status, Boolean((asm as any).is_deleted))}
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-700 border border-gray-200">
                       Rev {asm.current_revision_number || 1}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                        asm.access_mode === 'GUEST'
+                          ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      {getAdminAccessModeLabel(asm.access_mode, asm.guest_validation_mode)}
                     </span>
                     {asm.has_draft_revision && (
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300">
@@ -310,6 +427,16 @@ export function AssessmentsList() {
                     <span className="flex items-center text-gray-600 font-medium">
                       Questions: {asm.total_questions_count}
                     </span>
+                    <span className="flex items-center text-gray-700 font-medium">
+                      <GraduationCap className="w-3.5 h-3.5 mr-1 text-kits-red" />
+                      {formatTargetAudience(asm).fullLabel}
+                    </span>
+                    {asm.conducted_by && (
+                      <span className="flex items-center text-blue-700 font-medium">
+                        <Building2 className="w-3.5 h-3.5 mr-1 text-blue-600" />
+                        {asm.conducted_by}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -343,6 +470,22 @@ export function AssessmentsList() {
                     <span>Manage Exam</span>
                   </Link>
 
+                  {isArchived(asm) && (
+                    <button
+                      type="button"
+                      disabled={restoringId === asm.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRestoreAssessment(asm);
+                      }}
+                      className="inline-flex items-center px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold rounded-xl transition space-x-1.5 disabled:opacity-50 cursor-pointer shadow-2xs"
+                      title="Restore Archived Assessment to Manageable State"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 text-emerald-600 ${restoringId === asm.id ? 'animate-spin' : ''}`} />
+                      <span>{restoringId === asm.id ? 'Restoring...' : 'Restore Assessment'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={(e) => {
@@ -350,7 +493,7 @@ export function AssessmentsList() {
                       setSelectedAsmForDelete(asm);
                     }}
                     className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
-                    title="Delete or Archive Assessment"
+                    title={isArchived(asm) ? 'Permanently Purge Assessment' : 'Delete or Archive Assessment'}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -366,11 +509,12 @@ export function AssessmentsList() {
         isOpen={selectedAsmForDelete !== null}
         onClose={() => setSelectedAsmForDelete(null)}
         assessment={selectedAsmForDelete}
-        onSuccess={(action) => {
+        onSuccess={(action, message) => {
           setSuccessNotice(
-            action === 'PERMANENTLY_DELETED'
-              ? 'Assessment and all associated records have been permanently deleted.'
-              : 'Assessment contained student records and has been safely archived.'
+            message ||
+              (action === 'PERMANENTLY_DELETED'
+                ? 'Assessment permanently deleted.'
+                : 'Assessment archived because student records exist.')
           );
           loadAssessments();
         }}

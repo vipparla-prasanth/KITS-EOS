@@ -393,5 +393,62 @@ describe('Registrations Tab Search and Filter Logic', () => {
       const paginated = paginateRecords(matched, 1, 25);
       expect(paginated.length).toBe(0);
     });
+
+    it('matches and filters by non-leader team member section, email, mobile, and college', () => {
+      const crossCollegeReg = createMockReg({
+        teams: [
+          {
+            id: 'team-cross',
+            team_name: 'Cross College Alliance',
+            team_members: [
+              {
+                id: 'm-lead',
+                is_leader: true,
+                snapshot_name: 'Aarav Sharma',
+                snapshot_roll_number: '21KT1A0501',
+                snapshot_department: 'CSE',
+                snapshot_college: 'KITS Akshar',
+                snapshot_year: 4,
+                snapshot_section: 'A',
+                snapshot_email: 'aarav@kits.ac.in',
+                snapshot_phone: '9876543210',
+              },
+              {
+                id: 'm-extra',
+                is_leader: false,
+                snapshot_name: 'Meera Krishnan',
+                snapshot_roll_number: '22VV1A0419',
+                snapshot_department: 'ECE',
+                snapshot_college: 'VVIT Guntur',
+                snapshot_year: 3,
+                snapshot_section: 'D',
+                snapshot_email: 'meera@vvit.net',
+                snapshot_phone: '9000112233',
+              },
+            ],
+          },
+        ],
+      });
+
+      const helpers = createMockHelpers({
+        resolveMemberDetails: (member: any) => ({
+          name: member?.snapshot_name || 'Participant',
+          rollNumber: member?.snapshot_roll_number || 'Not provided',
+          department: member?.snapshot_department || 'Not provided',
+          section: member?.snapshot_section || null,
+          year: member?.snapshot_year || 1,
+          college: member?.snapshot_college || 'KITS Akshar',
+          manualToken: member?.manual_token || 'TOK',
+          phone: member?.snapshot_phone || 'Not provided',
+          email: member?.snapshot_email || 'Not provided',
+        }),
+      });
+
+      expect(matchRegistration(crossCollegeReg, { searchQuery: 'meera@vvit.net' }, helpers)).toBe(true);
+      expect(matchRegistration(crossCollegeReg, { searchQuery: '9000112233' }, helpers)).toBe(true);
+      expect(matchRegistration(crossCollegeReg, { searchQuery: 'VVIT Guntur' }, helpers)).toBe(true);
+      expect(matchRegistration(crossCollegeReg, { sectionFilter: 'D' }, helpers)).toBe(true);
+      expect(matchRegistration(crossCollegeReg, { sectionFilter: 'E' }, helpers)).toBe(false);
+    });
   });
 });

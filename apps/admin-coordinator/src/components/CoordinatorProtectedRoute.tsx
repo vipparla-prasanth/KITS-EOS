@@ -7,11 +7,11 @@ import {
   clearCoordinatorSession,
   signOutCoordinator,
 } from '../utils/coordinatorSession';
-import { 
-  isSessionValid, 
-  setSessionExpiredNotice, 
-  SessionExpiryNotice 
-} from '@kits-eos/shared';
+import {
+  isSessionValid,
+  setSessionExpiredNotice,
+} from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { SessionExpiryNotice } from '@kits-eos/shared/src/components/SessionExpiryNotice';
 
 export interface CoordinatorAccessValidation {
   access_state: 'AUTHORIZED' | 'NO_ASSIGNMENTS' | 'INACTIVE_OR_SUSPENDED' | 'NOT_FOUND' | 'UNAUTHORIZED' | 'ERROR';
@@ -53,7 +53,9 @@ export function CoordinatorProtectedRoute() {
     }
 
     try {
-      setIsValidating(true);
+      if (!validationData || validationData.access_state !== 'AUTHORIZED') {
+        setIsValidating(true);
+      }
       const { data, error } = await supabase.rpc('validate_coordinator_session', {
         p_token: token
       });
@@ -186,7 +188,13 @@ export function CoordinatorProtectedRoute() {
 
   const pathname = window.location.pathname;
   const isSelectRoute = pathname.includes('/coordinator/select');
-  const isAssessmentRoute = pathname.includes('/assessment-host');
+  const isAssessmentRoute =
+    pathname.includes('/assessment-host') ||
+    pathname.includes('/assessment-report') ||
+    pathname.includes('/coordinator/dashboard') ||
+    pathname.includes('/coordinator/assessments') ||
+    pathname.includes('/coordinator/attempts') ||
+    pathname.includes('/coordinator/results');
   const isDedicatedAssessmentCoord = validationData.coordinator?.coordinator_type === 'ASSESSMENT_COORDINATOR';
   const hasAssessmentAssignment = Boolean(
     validationData.assigned_assessment?.id || 
@@ -209,10 +217,10 @@ export function CoordinatorProtectedRoute() {
     );
   }
 
-  // 6. Dedicated Assessment Coordinator account: Must route to Live Host console
+  // 6. Dedicated Assessment Coordinator account: Must route to Assessment Dashboard or Live Host console
   if (isDedicatedAssessmentCoord) {
     if (!isAssessmentRoute) {
-      return <Navigate to="/coordinator/assessment-host" replace />;
+      return <Navigate to="/coordinator/dashboard" replace />;
     }
     return (
       <>
@@ -222,17 +230,17 @@ export function CoordinatorProtectedRoute() {
     );
   }
 
-  // 7. Coordinator on /coordinator/assessment-host WITHOUT assessment duties:
+  // 7. Coordinator on assessment route WITHOUT assessment duties:
   // Intercept and redirect to Event Operations or Selection screen
   if (isAssessmentRoute && !hasAssessmentAssignment) {
     return <Navigate to={hasEventAssignments ? "/coordinator" : "/coordinator/select"} replace />;
   }
 
   // 8. Coordinator on /coordinator (Event Operations) WITHOUT event duties:
-  // Intercept and redirect to Assessment Live Host or Selection screen
+  // Intercept and redirect to Assessment Dashboard or Selection screen
   if (!isAssessmentRoute && !hasEventAssignments) {
     if (hasAssessmentAssignment) {
-      return <Navigate to="/coordinator/assessment-host" replace />;
+      return <Navigate to="/coordinator/dashboard" replace />;
     }
     return <Navigate to="/coordinator/select" replace />;
   }

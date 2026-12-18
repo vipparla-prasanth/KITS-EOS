@@ -184,24 +184,24 @@ export function ResetPassword() {
 
     if (!password.trim() || !confirmPassword.trim()) {
       setErrorNotice({
-        title: 'Well, that didn’t work.',
-        message: 'The password rescue mission failed. Try again in a moment.',
+        title: 'Fields Required',
+        message: 'Please enter and confirm your new password.',
       });
       return;
     }
 
     if (password.length < 6) {
       setErrorNotice({
-        title: 'Well, that didn’t work.',
-        message: "That's a password, not a password.",
+        title: 'Password Too Short',
+        message: 'Your new password must be at least 6 characters long.',
       });
       return;
     }
 
     if (password !== confirmPassword) {
       setErrorNotice({
-        title: 'Well, that didn’t work.',
-        message: "They don't match. Try again.",
+        title: 'Passwords Do Not Match',
+        message: 'The new password and confirmation password do not match. Please verify and try again.',
       });
       return;
     }
@@ -216,8 +216,8 @@ export function ResetPassword() {
 
       if (error) {
         setErrorNotice({
-          title: 'Well, that didn’t work.',
-          message: error.message || 'The password rescue mission failed. Try again in a moment.',
+          title: 'Password Update Failed',
+          message: error.message || 'Unable to update your password right now. Please try again.',
         });
         setIsSubmitting(false);
         return;
@@ -241,8 +241,8 @@ export function ResetPassword() {
       setStatus('SUCCESS');
     } catch {
       setErrorNotice({
-        title: 'Well, that didn’t work.',
-        message: 'The password rescue mission failed. Try again in a moment.',
+        title: 'Password Update Failed',
+        message: 'An unexpected error occurred while updating your password. Please try again.',
       });
     } finally {
       setIsSubmitting(false);
@@ -290,10 +290,10 @@ export function ResetPassword() {
                 <CheckCircle2 className="h-5 w-5" />
               </div>
               <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-                Password changed.
+                Password Updated
               </h1>
               <p className="text-xs text-gray-600 leading-relaxed font-medium">
-                Your old password has left the chat.
+                Your password has been updated successfully. Please sign in with your new credentials.
               </p>
             </div>
 
@@ -353,7 +353,7 @@ export function ResetPassword() {
                 No active reset request.
               </h1>
               <p className="text-xs text-gray-600 leading-relaxed">
-                You arrived here without an active password reset request. If you forgot your password, you can request a rescue link.
+                You arrived here without an active password reset request. If you forgot your password, you can request a password reset link.
               </p>
             </div>
 
@@ -417,10 +417,10 @@ export function ResetPassword() {
                 Student Security
               </span>
               <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-                New password. New problems.
+                Set a New Password
               </h1>
               <p className="text-gray-500 text-xs mt-1 leading-relaxed font-medium">
-                Your old password has been officially retired.
+                Choose a strong password that you have not used previously.
               </p>
             </div>
 
@@ -442,7 +442,7 @@ export function ResetPassword() {
                 <PasswordInput
                   required
                   autoComplete="new-password"
-                  placeholder="Make it memorable. Not obvious."
+                  placeholder="Enter new password (min 6 characters)"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isSubmitting}
@@ -457,7 +457,7 @@ export function ResetPassword() {
                 <PasswordInput
                   required
                   autoComplete="new-password"
-                  placeholder="They better match."
+                  placeholder="Re-enter your new password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   disabled={isSubmitting}

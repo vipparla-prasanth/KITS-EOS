@@ -122,19 +122,21 @@ serve(async (req: Request) => {
     }
 
     const cleanUsername = username.trim();
+    const cleanPassword = password.trim();
+    const escapedUsername = cleanUsername.replace(/[\\%_]/g, '\\$&');
 
-    // 1. Fetch coordinator by username (supporting canonical username and paymentmanager@eos)
+    // 1. Fetch coordinator by username case-insensitively (supporting canonical username and paymentmanager@eos)
     let coordQuery = supabaseClient
       .from('coordinators')
       .select('id, username, password_hash, display_name, phone_number, coordinator_type, status');
 
     if (cleanUsername.toLowerCase() === 'paymentmanager@eos') {
-      coordQuery = coordQuery.or(`username.eq.${cleanUsername},coordinator_type.eq.PAYMENT_MANAGER`);
+      coordQuery = coordQuery.or(`username.ilike.${escapedUsername},coordinator_type.eq.PAYMENT_MANAGER`);
     } else {
-      coordQuery = coordQuery.eq('username', cleanUsername);
+      coordQuery = coordQuery.ilike('username', escapedUsername);
     }
 
-    const { data: coordinator, error: coordError } = await coordQuery.limit(1).single();
+    const { data: coordinator, error: coordError } = await coordQuery.limit(1).maybeSingle();
 
     if (coordError || !coordinator) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid credentials. Please check your username and password.');
@@ -145,7 +147,7 @@ serve(async (req: Request) => {
     }
 
     // 2. Verify password (Dual-verification: bcrypt or legacy SHA-256)
-    const verification = await verifyPassword(password.trim(), coordinator.password_hash);
+    const verification = await verifyPassword(cleanPassword, coordinator.password_hash);
     if (!verification.isValid) {
       // Conservative artificial delay to slow down automated brute-force attacks
       await new Promise((r) => setTimeout(r, 250));
@@ -155,7 +157,7 @@ serve(async (req: Request) => {
     // 2b. Transparent Lazy Re-hash: If verified via legacy SHA-256, upgrade to bcrypt cost factor 12
     if (verification.needsRehash) {
       try {
-        const modernHash = await hashPassword(password.trim());
+        const modernHash = await hashPassword(cleanPassword);
         await supabaseClient
           .from('coordinators')
           .update({ password_hash: modernHash })

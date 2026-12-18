@@ -702,7 +702,7 @@ export async function renderTeamIdCardToCanvas(
   ctx.font = '800 13px Montserrat, "Segoe UI", sans-serif';
   ctx.fillText('CENTRAL EVENT OPERATIONS SYSTEM • KITS-EOS', textLeftX, 140);
 
-  const academicYear = options.academicYear || '2025-26';
+  const academicYear = options.academicYear || '2026 - 2027';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 14px Montserrat, "Segoe UI", sans-serif';
   ctx.fillText(`OFFICIAL DIGITAL EVENT PASS • ${academicYear}`, textLeftX, 172);
@@ -1307,7 +1307,7 @@ export async function renderSoloIdCardToCanvas(
   ctx.font = '800 13px Montserrat, "Segoe UI", sans-serif';
   ctx.fillText('CENTRAL EVENT OPERATIONS SYSTEM • KITS-EOS', textLeftX, 140);
 
-  const academicYear = options.academicYear || '2025-26';
+  const academicYear = options.academicYear || '2026 - 2027';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 14px Montserrat, "Segoe UI", sans-serif';
   ctx.fillText(`OFFICIAL DIGITAL EVENT PASS • ${academicYear}`, textLeftX, 172);

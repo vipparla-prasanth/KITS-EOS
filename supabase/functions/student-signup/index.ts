@@ -222,7 +222,7 @@ serve(async (req: Request) => {
 
     // 5. Insert student_profiles record
     const privacyVersion = body.privacy_acknowledged 
-      ? (typeof body.privacy_notice_version === 'string' && body.privacy_notice_version.trim() ? body.privacy_notice_version.trim() : '1.0')
+      ? (typeof body.privacy_notice_version === 'string' && body.privacy_notice_version.trim() ? body.privacy_notice_version.trim() : '4.0')
       : null;
     const privacyAcknowledgedAt = body.privacy_acknowledged ? new Date().toISOString() : null;
 

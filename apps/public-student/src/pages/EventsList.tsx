@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import type { Event } from '@kits-eos/shared/src/types/models';
-import { 
-  resolveEffectiveEventStatus, 
-  getLifecycleBadgeTheme 
-} from '@kits-eos/shared';
+import {
+  resolveEffectiveEventStatus,
+  getLifecycleBadgeTheme
+} from '@kits-eos/shared/src/utils/eventLifecycle';
 import { ErrorState } from '../components/ui/ErrorState';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Search, ArrowRight, Sparkles, Clock, FileSpreadsheet, Loader2, Store } from 'lucide-react';
@@ -47,11 +47,11 @@ export function EventsList() {
       setIsLoading(true);
       setError(null);
 
-      // Query live Supabase database: Active events and approved/active public stalls
+      // Query live Supabase database: Active events (minimal projected columns) and approved/active public stalls
       const [eventsRes, stallsRes] = await Promise.all([
         supabase
           .from('events')
-          .select('*')
+          .select('id, name, description, banner_path, start_date, end_date, registration_start_date, registration_end_date, status, status_mode, manual_status')
           .eq('status', 'ACTIVE')
           .order('start_date', { ascending: true }),
         supabase
@@ -83,20 +83,22 @@ export function EventsList() {
   useEffect(() => {
     fetchEvents();
 
-    // Subscribe to realtime stalls changes so View Stalls button immediately reflects database updates
-    const channel = supabase
-      .channel(`public-events-stalls-sync-${Date.now()}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'stalls' },
-        () => {
-          fetchEvents();
-        }
-      )
-      .subscribe();
+    // Refresh stall/event state gently when tab returns to foreground (>60s cooldown),
+    // avoiding an unfiltered public Realtime WAL channel on anonymous directory visits
+    let lastFetchedAt = Date.now();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt > 60_000) {
+        lastFetchedAt = Date.now();
+        fetchEvents();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
 
     return () => {
-      supabase.removeChannel(channel);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
   }, [fetchEvents]);
 

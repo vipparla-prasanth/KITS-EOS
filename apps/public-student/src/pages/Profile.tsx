@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { 
   CURRENT_PRIVACY_NOTICE_VERSION, 
-  isPrivacyNoticeAcknowledged, 
-  clearPrivacyNoticePostponement 
+  clearPrivacyNoticePostponement,
+  handleUppercaseInputChange
 } from '@kits-eos/shared';
 import type { PrivacyRequest, PrivacyRequestType } from '@kits-eos/shared/src/types/models';
 import { useAuth } from '../context/AuthContext';
@@ -28,14 +28,19 @@ import {
   Copy,
   Check,
   Send,
+  RotateCcw,
+  History,
   X
 } from 'lucide-react';
 import { 
   validateStudentEmail,
   validateAccountReplacementReason,
   getRegisteredEmailBadge,
+  CURRENT_ACCOUNT_REPLACEMENT_TERMS_VERSION,
   type StudentAccountReplacementRequest
 } from '../utils/studentEmailLogic';
+import { AccountReplacementWorkflowModal } from '../components/account/AccountReplacementWorkflowModal';
+import { SwitchBackEmailModal } from '../components/account/SwitchBackEmailModal';
 
 function validateIndianMobile(raw: string): { valid: boolean; cleaned: string; error?: string } {
   const digits = raw.replace(/\D/g, '');
@@ -100,24 +105,41 @@ export function Profile() {
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [replacementRequest, setReplacementRequest] = useState<StudentAccountReplacementRequest | null>(null);
   const [canSubmitReplacement, setCanSubmitReplacement] = useState(true);
+  const [canSwitchBack, setCanSwitchBack] = useState(false);
+  const [previousEmail, setPreviousEmail] = useState<string | null>(null);
+  const [lastReplacementDate, setLastReplacementDate] = useState<string | null>(null);
+  const [replacementHistory, setReplacementHistory] = useState<StudentAccountReplacementRequest[]>([]);
   const [isReplacementModalOpen, setIsReplacementModalOpen] = useState(false);
   const [newEmailInput, setNewEmailInput] = useState('');
+  const [confirmNewEmailInput, setConfirmNewEmailInput] = useState('');
   const [replacementReason, setReplacementReason] = useState('');
+  const [requestTermsAccepted, setRequestTermsAccepted] = useState(false);
   const [replacementError, setReplacementError] = useState<string | null>(null);
   const [replacementSuccess, setReplacementSuccess] = useState<string | null>(null);
   const [isSubmittingReplacement, setIsSubmittingReplacement] = useState(false);
   const [isCancellingReplacement, setIsCancellingReplacement] = useState(false);
 
+  // Dedicated workflow & switch-back modals
+  const [isWorkflowModalOpen, setIsWorkflowModalOpen] = useState(false);
+  const [isSwitchBackModalOpen, setIsSwitchBackModalOpen] = useState(false);
+
   const isNameLocked = Boolean(profile?.name_change_used);
-  const isPrivacyAcknowledged = isPrivacyNoticeAcknowledged(profile, CURRENT_PRIVACY_NOTICE_VERSION);
 
   const loadReplacementStatus = async () => {
     if (!user) return;
     try {
       const { data, error: rpcErr } = await supabase.rpc('student_get_account_replacement_status');
-      if (!rpcErr && data && data.success) {
+      if (rpcErr) {
+        console.warn('RPC student_get_account_replacement_status unavailable:', rpcErr.message || rpcErr);
+        return;
+      }
+      if (data && data.success) {
         setReplacementRequest(data.request || null);
         setCanSubmitReplacement(Boolean(data.can_request));
+        setCanSwitchBack(Boolean(data.can_switch_back));
+        setPreviousEmail(data.previous_email || null);
+        setLastReplacementDate(data.last_replacement_date || null);
+        setReplacementHistory(Array.isArray(data.history) ? data.history : []);
       }
     } catch (err) {
       console.warn('RPC student_get_account_replacement_status unavailable:', err);
@@ -147,7 +169,20 @@ export function Profile() {
     setReplacementError(null);
     setReplacementSuccess(null);
 
-    const emailValidation = validateStudentEmail(newEmailInput, user.email);
+    const email1 = newEmailInput.trim().toLowerCase();
+    const email2 = confirmNewEmailInput.trim().toLowerCase();
+
+    if (!email1 || !email2) {
+      setReplacementError('Please enter and confirm your requested new email address.');
+      return;
+    }
+
+    if (email1 !== email2) {
+      setReplacementError('The two email addresses do not match. Please verify your input.');
+      return;
+    }
+
+    const emailValidation = validateStudentEmail(email1, user.email);
     if (!emailValidation.valid) {
       setReplacementError(emailValidation.error || 'Please enter a valid email address.');
       return;
@@ -159,12 +194,18 @@ export function Profile() {
       return;
     }
 
+    if (!requestTermsAccepted) {
+      setReplacementError('Please accept the initial account replacement acknowledgment to proceed.');
+      return;
+    }
+
     setIsSubmittingReplacement(true);
 
     try {
       const { data, error: rpcErr } = await supabase.rpc('student_request_account_replacement', {
         p_requested_email: emailValidation.cleaned,
         p_reason: reasonValidation.cleaned,
+        p_terms_version: CURRENT_ACCOUNT_REPLACEMENT_TERMS_VERSION,
       });
 
       if (rpcErr) {
@@ -184,7 +225,9 @@ export function Profile() {
         setIsReplacementModalOpen(false);
         setReplacementSuccess(null);
         setNewEmailInput('');
+        setConfirmNewEmailInput('');
         setReplacementReason('');
+        setRequestTermsAccepted(false);
       }, 3000);
     } catch (err: any) {
       console.error('Account replacement submission failed:', err);
@@ -269,8 +312,8 @@ export function Profile() {
       phone: phoneVal.cleaned,
     };
 
-    const trimmedName = fullName.trim();
-    const nameModified = !isNameLocked && trimmedName !== (profile?.full_name || '').trim();
+    const trimmedName = fullName.trim().toUpperCase();
+    const nameModified = !isNameLocked && trimmedName !== (profile?.full_name || '').trim().toUpperCase();
 
     if (nameModified) {
       if (!trimmedName) {
@@ -498,9 +541,9 @@ export function Profile() {
               )}
             </div>
             {isNameLocked ? (
-              <input type="text" readOnly value={fullName} className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm cursor-not-allowed select-none focus:outline-none" />
+              <input type="text" readOnly value={fullName} className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-slate-800 font-semibold uppercase rounded-xl text-sm cursor-not-allowed select-none focus:outline-none" />
             ) : (
-              <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition" />
+              <input type="text" required value={fullName} onChange={(e) => handleUppercaseInputChange(e, setFullName)} className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm uppercase text-gray-900 focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red transition" />
             )}
           </div>
 
@@ -564,16 +607,19 @@ export function Profile() {
 
             {/* Account Replacement Status Banner */}
             {replacementRequest?.status === 'PENDING' && (
-              <div className="p-3 bg-amber-50/90 border border-amber-200 rounded-xl text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
-                <div className="flex items-start gap-2">
+              <div className="p-3.5 bg-amber-50/90 border border-amber-200 rounded-2xl text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in shadow-2xs">
+                <div className="flex items-start gap-2.5">
                   <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-amber-950">Account Replacement Request Pending</p>
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-amber-950">Pending Admin Review</p>
                     <p className="text-[11.5px] text-amber-800">
-                      Requested new email: <strong className="font-semibold text-amber-950">{replacementRequest.requested_new_email}</strong>
+                      Your replacement request has been submitted and is awaiting institutional approval.
                     </p>
-                    <p className="text-[10.5px] text-amber-700/90 mt-0.5">
-                      Your current email ({user?.email}) remains active and authoritative until an administrator reviews and completes the replacement.
+                    <p className="text-[11px] text-amber-900/90 font-mono">
+                      Requested: <strong className="font-bold">{replacementRequest.requested_new_email}</strong>
+                    </p>
+                    <p className="text-[10px] text-amber-700/80">
+                      Your current email ({user?.email}) remains active and authoritative during review.
                     </p>
                   </div>
                 </div>
@@ -589,20 +635,102 @@ export function Profile() {
             )}
 
             {replacementRequest?.status === 'APPROVED' && (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2 animate-in fade-in">
-                <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-blue-950">Replacement Request Approved</p>
-                  <p className="text-[11.5px] text-blue-800">
-                    Your request to transition to <strong className="font-semibold text-blue-950">{replacementRequest.requested_new_email}</strong> was approved. Please register or sign in with your new email address to initialize your replacement account.
-                  </p>
+              <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in shadow-2xs">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-blue-950 text-sm">Approved — Awaiting Student Confirmation</p>
+                    <p className="text-[11.5px] text-blue-800 leading-relaxed">
+                      Your account replacement request has been approved. Complete the confirmation process to activate your new email.
+                    </p>
+                    <p className="text-[11px] text-blue-950 font-mono">
+                      Approved Email: <strong className="font-bold">{replacementRequest.requested_new_email}</strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsWorkflowModalOpen(true)}
+                  className="shrink-0 px-4 py-2 bg-kits-blue hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Complete Replacement</span>
+                </button>
+              </div>
+            )}
+
+            {replacementRequest?.status === 'COMPLETED' && (
+              <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl text-xs text-emerald-950 space-y-3 shadow-2xs animate-in fade-in">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-emerald-950 text-sm">Account Replacement Completed</p>
+                      <p className="text-[11.5px] text-emerald-800">
+                        Your account replacement was completed successfully. All academic records and event registrations remain preserved.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    Active
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-white/80 border border-emerald-100 rounded-xl text-[11px] font-mono">
+                  <div>
+                    <span className="text-[9.5px] font-bold font-sans uppercase text-gray-400 block">Active Email</span>
+                    <span className="font-bold text-gray-900">{user?.email}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9.5px] font-bold font-sans uppercase text-gray-400 block">Previous Email</span>
+                    <span className="text-gray-600">{previousEmail || replacementRequest.current_email || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9.5px] font-bold font-sans uppercase text-gray-400 block">Replacement Date</span>
+                    <span className="text-gray-600">
+                      {lastReplacementDate || replacementRequest.completed_at
+                        ? new Date(lastReplacementDate || replacementRequest.completed_at!).toLocaleDateString('en-IN')
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {canSwitchBack && previousEmail && (
+                    <button
+                      type="button"
+                      onClick={() => setIsSwitchBackModalOpen(true)}
+                      className="px-3.5 py-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-gray-500" />
+                      <span>Switch Back to Previous Email</span>
+                    </button>
+                  )}
+                  {canSubmitReplacement && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewEmailInput('');
+                        setConfirmNewEmailInput('');
+                        setReplacementReason('');
+                        setRequestTermsAccepted(false);
+                        setReplacementError(null);
+                        setReplacementSuccess(null);
+                        setIsReplacementModalOpen(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-kits-blue hover:bg-blue-800 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Request Another Email Replacement</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
             {replacementRequest?.status === 'REJECTED' && (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-start gap-2">
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                   <div>
                     <p className="font-bold text-slate-900">Previous Replacement Request Declined</p>
@@ -615,20 +743,22 @@ export function Profile() {
                   type="button"
                   onClick={() => {
                     setNewEmailInput('');
+                    setConfirmNewEmailInput('');
                     setReplacementReason('');
+                    setRequestTermsAccepted(false);
                     setReplacementError(null);
                     setReplacementSuccess(null);
                     setIsReplacementModalOpen(true);
                   }}
-                  className="shrink-0 text-xs font-bold text-kits-red hover:underline cursor-pointer"
+                  className="shrink-0 px-3.5 py-1.5 bg-kits-red hover:bg-red-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-2xs"
                 >
                   Submit New Request
                 </button>
               </div>
             )}
 
-            {(!replacementRequest || replacementRequest.status === 'CANCELLED' || replacementRequest.status === 'COMPLETED') && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200/80 rounded-xl text-[11px] text-gray-500">
+            {(!replacementRequest || replacementRequest.status === 'CANCELLED') && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-[11px] text-gray-500 shadow-2xs">
                 <div className="flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                   <span>Email editing is disabled to protect event registrations and certificates.</span>
@@ -638,7 +768,9 @@ export function Profile() {
                     type="button"
                     onClick={() => {
                       setNewEmailInput('');
+                      setConfirmNewEmailInput('');
                       setReplacementReason('');
+                      setRequestTermsAccepted(false);
                       setReplacementError(null);
                       setReplacementSuccess(null);
                       setIsReplacementModalOpen(true);
@@ -764,23 +896,35 @@ export function Profile() {
               </p>
             </div>
           </div>
-          <a href="/privacy" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-bold text-kits-blue hover:underline">
-            <span>View Privacy Notice</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex items-center gap-3">
+            <Link to="/terms" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-kits-red hover:underline">
+              <span>Terms (v4.0)</span>
+              <ExternalLink className="h-3 w-3" />
+            </Link>
+            <span className="text-gray-300">•</span>
+            <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-kits-blue hover:underline">
+              <span>Privacy (v4.0)</span>
+              <ExternalLink className="h-3 w-3" />
+            </Link>
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black text-gray-900">
-                  Privacy Notice Version: {profile?.privacy_notice_version || '1.0'}
+                  Published Institutional Version: 4.0
                 </span>
-                {isPrivacyAcknowledged ? (
+                {profile?.privacy_notice_version === CURRENT_PRIVACY_NOTICE_VERSION ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800">
                     <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                    <span>Acknowledged</span>
+                    <span>v4.0 Acknowledged</span>
+                  </span>
+                ) : profile?.privacy_notice_version ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800">
+                    <CheckCircle2 className="h-3 w-3 text-blue-600" />
+                    <span>v{profile.privacy_notice_version} (Historical)</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800">
@@ -790,14 +934,18 @@ export function Profile() {
                 )}
               </div>
               <p className="text-[11px] text-gray-500">
-                {isPrivacyAcknowledged && profile?.privacy_acknowledged_at
-                  ? `Acknowledged on ${new Date(profile.privacy_acknowledged_at).toLocaleDateString('en-IN')}`
-                  : 'Please review and explicitly acknowledge the KITS-EOS Privacy Notice.'}
+                {profile?.privacy_acknowledged_at
+                  ? `Last acknowledged on ${new Date(profile.privacy_acknowledged_at).toLocaleDateString('en-IN')} (Version ${profile.privacy_notice_version || '1.0'}).`
+                  : 'Please review and explicitly acknowledge the KITS-EOS Privacy Notice & Institutional Terms.'}
               </p>
             </div>
-            {!isPrivacyAcknowledged && (
-              <button type="button" onClick={() => setIsAcknowledgeModalOpen(true)} className="px-4 py-2 rounded-xl bg-kits-blue text-white text-xs font-bold hover:bg-blue-800 transition">
-                Acknowledge Notice v1.0
+            {profile?.privacy_notice_version !== CURRENT_PRIVACY_NOTICE_VERSION && (
+              <button
+                type="button"
+                onClick={() => setIsAcknowledgeModalOpen(true)}
+                className="px-4 py-2 rounded-xl bg-kits-blue text-white text-xs font-bold hover:bg-blue-800 transition cursor-pointer shrink-0 shadow-2xs"
+              >
+                {profile?.privacy_notice_version ? 'Review & Acknowledge v4.0' : 'Acknowledge Notice v4.0'}
               </button>
             )}
           </div>
@@ -848,7 +996,16 @@ export function Profile() {
         <div className="space-y-3 pt-2">
           <h3 className="text-xs font-black uppercase tracking-wider text-gray-700">My Submitted Privacy Requests</h3>
           {isLoadingRequests ? (
-            <div className="p-6 text-center text-xs text-gray-400">Loading requests...</div>
+            <div className="space-y-2 p-1 motion-safe:animate-pulse">
+              <div className="h-16 bg-gray-50 rounded-2xl border border-gray-100 p-4 space-y-2">
+                <div className="h-3 w-28 bg-gray-200 rounded" />
+                <div className="h-3 w-48 bg-gray-100 rounded" />
+              </div>
+              <div className="h-16 bg-gray-50 rounded-2xl border border-gray-100 p-4 space-y-2">
+                <div className="h-3 w-28 bg-gray-200 rounded" />
+                <div className="h-3 w-48 bg-gray-100 rounded" />
+              </div>
+            </div>
           ) : privacyRequests.length === 0 ? (
             <div className="p-6 text-center rounded-2xl border border-dashed border-gray-200 text-xs text-gray-400">No requests submitted.</div>
           ) : (
@@ -1049,14 +1206,16 @@ export function Profile() {
       {/* Account Replacement Request Modal */}
       {isReplacementModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-gray-100">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-gray-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-1">
               <div className="flex items-center gap-3">
                 <div className="h-10 w-10 rounded-2xl bg-red-50 text-kits-red flex items-center justify-center font-black border border-red-100">
                   <Mail className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-gray-900 tracking-tight">Request Account Replacement</h3>
+                  <h3 className="text-base font-black text-gray-900 tracking-tight">
+                    {replacementHistory.length > 0 ? 'Request Another Email Replacement' : 'Request Account Replacement'}
+                  </h3>
                   <p className="text-xs text-gray-500 font-medium">Institutional Administrator Review</p>
                 </div>
               </div>
@@ -1074,9 +1233,33 @@ export function Profile() {
             </div>
 
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-700 space-y-1">
-              <p className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Current Registered Email</p>
+              <p className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">Current Active Email</p>
               <p className="font-semibold text-gray-900 font-mono text-xs">{user?.email}</p>
             </div>
+
+            {/* Previous Replacement History Summary (if any) */}
+            {replacementHistory.length > 0 && (
+              <div className="p-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-bold text-gray-700 text-[11px]">
+                  <History className="w-3.5 h-3.5 text-gray-500" />
+                  <span>Previous Replacement History ({replacementHistory.length})</span>
+                </div>
+                <div className="space-y-1 text-[10.5px] text-gray-600 font-mono max-h-24 overflow-y-auto">
+                  {replacementHistory.slice(0, 3).map((h) => (
+                    <div key={h.id} className="flex items-center justify-between py-0.5 border-b border-gray-100 last:border-none">
+                      <span className="truncate max-w-[180px]">{h.requested_new_email}</span>
+                      <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                        h.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' :
+                        h.status === 'APPROVED' ? 'bg-blue-50 text-blue-700' :
+                        h.status === 'REJECTED' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600'
+                      }`}>
+                        {h.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="p-3 bg-blue-50/70 border border-blue-100 rounded-2xl text-xs text-blue-900 space-y-1">
               <p className="font-bold flex items-center gap-1">
@@ -1084,7 +1267,7 @@ export function Profile() {
                 <span>Account Protection Policy</span>
               </p>
               <p className="text-[11px] text-blue-800 leading-relaxed">
-                Direct self-service email modification is disabled to ensure academic integrity and valid certificate issuance. Upon administrator review and approval, your academic record, event registrations, and certificates will be migrated to your new account.
+                Direct self-service email modification is disabled to ensure academic integrity and valid certificate issuance. Upon administrator review and approval, you will confirm the replacement in your portal.
               </p>
             </div>
 
@@ -1102,7 +1285,7 @@ export function Profile() {
               </div>
             )}
 
-            <form onSubmit={handleInitiateReplacement} className="space-y-4 pt-1">
+            <form onSubmit={handleInitiateReplacement} className="space-y-3 pt-1">
               <div>
                 <label className="block text-[11px] font-bold text-gray-700 mb-1">
                   Requested New Email Address <span className="text-red-500">*</span>
@@ -1121,7 +1304,29 @@ export function Profile() {
                       if (replacementError) setReplacementError(null);
                     }}
                     placeholder="e.g. new.email@example.com"
-                    className="w-full pl-9 pr-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
+                    className="w-full pl-9 pr-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Confirm New Email Address <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                    <Mail className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="email"
+                    required
+                    value={confirmNewEmailInput}
+                    onChange={(e) => {
+                      setConfirmNewEmailInput(e.target.value);
+                      if (replacementError) setReplacementError(null);
+                    }}
+                    placeholder="Re-enter requested new email"
+                    className="w-full pl-9 pr-3.5 py-2.5 border border-gray-300 rounded-xl text-xs font-mono font-medium focus:outline-none focus:ring-2 focus:ring-kits-red/20 focus:border-kits-red"
                   />
                 </div>
               </div>
@@ -1144,6 +1349,19 @@ export function Profile() {
                 <p className="text-[10px] text-gray-400 mt-0.5">Minimum 10 characters.</p>
               </div>
 
+              <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-xl flex items-start gap-2">
+                <input
+                  id="request-terms-check"
+                  type="checkbox"
+                  checked={requestTermsAccepted}
+                  onChange={(e) => setRequestTermsAccepted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-kits-red focus:ring-kits-red cursor-pointer"
+                />
+                <label htmlFor="request-terms-check" className="text-[11px] text-gray-700 cursor-pointer select-none leading-snug">
+                  I understand this request will be reviewed by the institution administration and my current email remains active until approved and confirmed.
+                </label>
+              </div>
+
               <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
                 <button
                   type="button"
@@ -1159,7 +1377,13 @@ export function Profile() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingReplacement || !newEmailInput.trim() || replacementReason.trim().length < 10}
+                  disabled={
+                    isSubmittingReplacement ||
+                    !newEmailInput.trim() ||
+                    !confirmNewEmailInput.trim() ||
+                    replacementReason.trim().length < 10 ||
+                    !requestTermsAccepted
+                  }
                   className="px-4 py-2 bg-kits-red text-white rounded-xl text-xs font-bold hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 shadow-2xs"
                 >
                   {isSubmittingReplacement ? (
@@ -1178,6 +1402,37 @@ export function Profile() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Account Replacement Approval & Confirmation Workflow Modal */}
+      {replacementRequest && replacementRequest.status === 'APPROVED' && user?.email && (
+        <AccountReplacementWorkflowModal
+          isOpen={isWorkflowModalOpen}
+          request={replacementRequest}
+          currentEmail={user.email}
+          onClose={() => setIsWorkflowModalOpen(false)}
+          onSuccess={async () => {
+            setIsWorkflowModalOpen(false);
+            await loadReplacementStatus();
+            await refreshProfile();
+          }}
+        />
+      )}
+
+      {/* Switch Back to Previous Email Modal */}
+      {previousEmail && user?.email && (
+        <SwitchBackEmailModal
+          isOpen={isSwitchBackModalOpen}
+          currentEmail={user.email}
+          previousEmail={previousEmail}
+          requestId={replacementRequest?.id}
+          onClose={() => setIsSwitchBackModalOpen(false)}
+          onSuccess={async () => {
+            setIsSwitchBackModalOpen(false);
+            await loadReplacementStatus();
+            await refreshProfile();
+          }}
+        />
       )}
     </div>
   );

@@ -151,7 +151,11 @@ export function CategoryDetails() {
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-gray-100 text-gray-800">
-                          {sub.participation_type} {sub.participation_type !== 'SOLO' && `(Max ${sub.max_team_size})`}
+                          {sub.participation_type} {sub.participation_type !== 'SOLO' && (() => {
+                            const minSz = Math.max(2, Number(sub.min_team_size || 2));
+                            const maxSz = Math.max(minSz, Number(sub.max_team_size || 4));
+                            return minSz === maxSz ? `(${maxSz} Members)` : `(${minSz}–${maxSz} Members)`;
+                          })()}
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${subBadge.bg} ${subBadge.text} ${subBadge.border}`}

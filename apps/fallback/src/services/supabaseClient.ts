@@ -1,13 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
+import { resolveSupabaseConfig } from '@kits-eos/shared/src/config/supabaseConfig';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const config = resolveSupabaseConfig();
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.warn('[Fallback] Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are missing. Check your environment configuration.');
-}
-
-export const supabase = createClient(supabaseUrl || '', supabaseAnonKey || '', {
+export const supabase = createClient(config.supabaseUrl, config.supabaseAnonKey, {
   auth: {
     storage: typeof window !== 'undefined' ? window.localStorage : undefined,
     storageKey: 'kits_eos_auth_token',

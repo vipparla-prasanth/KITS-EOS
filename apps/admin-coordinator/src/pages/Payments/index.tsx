@@ -100,6 +100,9 @@ export function PaymentsList() {
                 snapshot_college,
                 snapshot_department,
                 snapshot_year,
+                snapshot_section,
+                snapshot_email,
+                snapshot_phone,
                 is_leader
               )
             ),
@@ -160,9 +163,12 @@ export function PaymentsList() {
     const rollNumber = member?.snapshot_roll_number || profile?.roll_number || 'Not provided';
     const department = member?.snapshot_department || profile?.department || 'Not provided';
     const year = member?.snapshot_year || profile?.year_of_study || 1;
+    const section = member?.snapshot_section || null;
+    const email = member?.snapshot_email || reg?.users?.email || null;
+    const phone = member?.snapshot_phone || null;
     const college = member?.snapshot_college || profile?.college || 'KITS Akshar Institute of Technology';
 
-    return { name, rollNumber, department, year, college };
+    return { name, rollNumber, department, year, section, email, phone, college };
   };
 
   // Filtered payments

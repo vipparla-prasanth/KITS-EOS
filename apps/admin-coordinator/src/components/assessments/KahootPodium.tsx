@@ -41,22 +41,9 @@ export function KahootPodium({
     setAnimationKey((prev) => prev + 1);
   };
 
-  if (!entries || entries.length === 0) {
-    return (
-      <div className="bg-white rounded-3xl border border-gray-200 p-12 text-center shadow-sm">
-        <div className="w-16 h-16 bg-amber-50 rounded-2xl flex items-center justify-center mx-auto text-amber-500 mb-4 border border-amber-200">
-          <Trophy className="w-8 h-8" />
-        </div>
-        <h4 className="text-base font-bold text-gray-900">Final Podium Awaiting Results</h4>
-        <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
-          Once candidate examinations are completed and finalized, the top three performers will be revealed on this podium.
-        </p>
-      </div>
-    );
-  }
-
   // Standard competition ranking and tie checking based on Total Score
   const rankedEntries = useMemo(() => {
+    if (!entries || entries.length === 0) return [];
     return calculateCompetitionRanking(entries);
   }, [entries]);
 
@@ -98,6 +85,20 @@ export function KahootPodium({
     }
     return podiumEntries;
   }, [podiumEntries]);
+
+  if (!entries || entries.length === 0) {
+    return (
+      <div className="bg-white rounded-3xl border border-gray-200 p-12 text-center shadow-sm">
+        <div className="w-16 h-16 bg-amber-50 rounded-2xl flex items-center justify-center mx-auto text-amber-500 mb-4 border border-amber-200">
+          <Trophy className="w-8 h-8" />
+        </div>
+        <h4 className="text-base font-bold text-gray-900">Final Podium Awaiting Results</h4>
+        <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
+          Once candidate examinations are completed and finalized, the top three performers will be revealed on this podium.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 relative" key={animationKey}>

@@ -3,12 +3,12 @@ import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import type { Event, Category, SubEvent } from '@kits-eos/shared/src/types/models';
-import { 
-  resolveEffectiveEventStatus, 
-  resolveEffectiveSubEventStatus, 
+import {
+  resolveEffectiveEventStatus,
+  resolveEffectiveSubEventStatus,
   isSubEventRegistrationAvailable,
-  getLifecycleBadgeTheme 
-} from '@kits-eos/shared';
+  getLifecycleBadgeTheme
+} from '@kits-eos/shared/src/utils/eventLifecycle';
 import { ErrorState } from '../components/ui/ErrorState';
 import { NotFound } from './NotFound';
 import { 
@@ -131,38 +131,70 @@ export function EventDetails() {
 
   if (isLoading) {
     return (
-      <div className="space-y-8 animate-pulse" aria-busy="true" aria-label="Loading event details">
-        <div className="flex items-center justify-between gap-4">
+      <div key="event-loading" className="space-y-8 animate-pulse" aria-busy="true" aria-label="Loading event details">
+        {/* Navigation Breadcrumb Skeleton */}
+        <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="h-4 w-36 bg-gray-200 rounded-md"></div>
-          <div className="h-8 w-32 bg-gray-100 rounded-xl"></div>
         </div>
-        <div className="h-64 sm:h-80 w-full rounded-3xl bg-gray-200 relative overflow-hidden flex flex-col justify-end p-6 sm:p-8">
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <div className="h-5 w-24 bg-gray-300 rounded-full"></div>
-              <div className="h-5 w-20 bg-gray-300 rounded-full"></div>
+
+        {/* Main Event Hero Card Skeleton (mirrors exact container geometry to prevent CLS) */}
+        <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-2xs">
+          <div className="w-full bg-slate-900/90 border-b border-gray-200">
+            <div className="w-full h-64 sm:h-80 md:h-96 lg:h-[440px] flex items-center justify-center p-4 sm:p-6">
+              <div className="w-full h-full rounded-2xl bg-slate-800/80" />
             </div>
-            <div className="h-8 sm:h-10 w-2/3 max-w-md bg-gray-300 rounded-lg"></div>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-6">
+            <div className="border-b border-gray-100 pb-5 space-y-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="h-5 w-24 bg-gray-200 rounded-full"></div>
+                <div className="h-5 w-24 bg-gray-200 rounded-full"></div>
+                <div className="h-5 w-20 bg-gray-100 rounded-full"></div>
+              </div>
+              <div className="h-9 sm:h-10 w-2/3 max-w-lg bg-gray-200 rounded-lg"></div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="md:col-span-2 space-y-3">
+                <div className="h-4 w-28 bg-gray-200 rounded"></div>
+                <div className="space-y-2.5">
+                  <div className="h-4 w-full bg-gray-100 rounded"></div>
+                  <div className="h-4 w-11/12 bg-gray-100 rounded"></div>
+                  <div className="h-4 w-3/4 bg-gray-100 rounded"></div>
+                </div>
+              </div>
+
+              <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200/80 space-y-4 min-h-[205px]">
+                <div className="h-4 w-44 bg-gray-200 rounded border-b border-gray-200 pb-2"></div>
+                <div className="space-y-1.5">
+                  <div className="h-3 w-20 bg-gray-200 rounded"></div>
+                  <div className="h-4 w-40 bg-gray-100 rounded"></div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-3 w-16 bg-gray-200 rounded"></div>
+                  <div className="h-4 w-40 bg-gray-100 rounded"></div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-3 w-32 bg-gray-200 rounded"></div>
+                  <div className="h-4 w-40 bg-gray-100 rounded"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
-            <div className="h-5 w-32 bg-gray-200 rounded"></div>
-            <div className="space-y-2">
-              <div className="h-4 w-full bg-gray-100 rounded"></div>
-              <div className="h-4 w-5/6 bg-gray-100 rounded"></div>
-            </div>
-          </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
-            <div className="h-5 w-28 bg-gray-200 rounded"></div>
-            <div className="space-y-2">
-              <div className="h-4 w-3/4 bg-gray-100 rounded"></div>
-              <div className="h-4 w-1/2 bg-gray-100 rounded"></div>
-            </div>
-          </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
-            <div className="h-5 w-24 bg-gray-200 rounded"></div>
-            <div className="h-8 w-28 bg-gray-200 rounded-xl"></div>
+
+        {/* Categories / Tracks Skeleton Placeholder */}
+        <div className="space-y-4 pt-2">
+          <div className="h-6 w-48 bg-gray-200 rounded-md"></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="bg-white rounded-2xl border border-gray-200/90 p-5 h-36 space-y-3">
+                <div className="h-5 w-2/3 bg-gray-200 rounded"></div>
+                <div className="h-4 w-1/2 bg-gray-100 rounded"></div>
+                <div className="h-8 w-28 bg-gray-100 rounded-xl mt-2"></div>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -177,7 +209,7 @@ export function EventDetails() {
   const isEventCompleted = effectiveEventStatus === 'COMPLETED';
 
   return (
-    <div className="space-y-8">
+    <div key="event-loaded" className="space-y-8">
       {/* Navigation Breadcrumb */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <Link
@@ -383,7 +415,11 @@ export function EventDetails() {
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-gray-100 text-gray-800">
-                          {sub.participation_type} {sub.participation_type !== 'SOLO' && `(Max ${sub.max_team_size})`}
+                          {sub.participation_type} {sub.participation_type !== 'SOLO' && (() => {
+                            const minSz = Math.max(2, Number(sub.min_team_size || 2));
+                            const maxSz = Math.max(minSz, Number(sub.max_team_size || 4));
+                            return minSz === maxSz ? `(${maxSz} Members)` : `(${minSz}–${maxSz} Members)`;
+                          })()}
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${subBadge.bg} ${subBadge.text} ${subBadge.border}`}

@@ -1,13 +1,62 @@
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { isSessionValid } from '@kits-eos/shared';
+import { isSessionValid } from '@kits-eos/shared/src/utils/sessionLifecycle';
+
+export type ProtectedRouteDecision = 
+  | 'LOADING' 
+  | 'REDIRECT_LOGIN' 
+  | 'ERROR' 
+  | 'REDIRECT_COORDINATOR' 
+  | 'REDIRECT_PAYMENT_MANAGER' 
+  | 'REDIRECT_ACCESS_DENIED' 
+  | 'ALLOW';
+
+export function evaluateProtectedRouteAccess(params: {
+  user: any;
+  role: string | null;
+  status: string | null;
+  isAllowlisted: boolean;
+  authState: string;
+  profileState: string;
+  isSessionValid: boolean;
+  hasError: boolean;
+}): ProtectedRouteDecision {
+  if (params.authState === 'INITIALIZING' || params.profileState === 'LOADING' || (params.authState === 'AUTHENTICATED' && params.profileState === 'IDLE')) {
+    return 'LOADING';
+  }
+  if (params.authState === 'UNAUTHENTICATED' || !params.user || !params.isSessionValid) {
+    return 'REDIRECT_LOGIN';
+  }
+  if (params.profileState === 'ERROR' || params.hasError) {
+    return 'ERROR';
+  }
+  if (params.role === 'COORDINATOR' && params.status === 'ACTIVE') {
+    return 'REDIRECT_COORDINATOR';
+  }
+  if (params.role === 'PAYMENT_MANAGER' && params.status === 'ACTIVE') {
+    return 'REDIRECT_PAYMENT_MANAGER';
+  }
+  if (params.role !== 'ADMIN' || params.status !== 'ACTIVE' || !params.isAllowlisted) {
+    return 'REDIRECT_ACCESS_DENIED';
+  }
+  return 'ALLOW';
+}
 
 export function ProtectedRoute() {
   const { user, role, status, isAllowlisted, authState, profileState, error } = useAuth();
 
-  // 1. While auth session or profile resolution is in-flight: ALWAYS show loading
-  // NEVER redirect during INITIALIZING, LOADING, or while authenticated with profile resolution pending (IDLE)
-  if (authState === 'INITIALIZING' || profileState === 'LOADING' || (authState === 'AUTHENTICATED' && profileState === 'IDLE')) {
+  const decision = evaluateProtectedRouteAccess({
+    user,
+    role,
+    status,
+    isAllowlisted,
+    authState,
+    profileState,
+    isSessionValid: isSessionValid(),
+    hasError: Boolean(error),
+  });
+
+  if (decision === 'LOADING') {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-white">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-kits-red mb-4"></div>
@@ -18,13 +67,11 @@ export function ProtectedRoute() {
     );
   }
 
-  // 2. Unauthenticated or expired session: Redirect to login
-  if (authState === 'UNAUTHENTICATED' || !user || !isSessionValid()) {
+  if (decision === 'REDIRECT_LOGIN') {
     return <Navigate to="/" replace />;
   }
 
-  // 3. Authorization / profile error
-  if (profileState === 'ERROR' || error) {
+  if (decision === 'ERROR') {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4">
         <div className="text-center p-8 bg-white shadow sm:rounded-lg max-w-md w-full border border-gray-200">
@@ -38,8 +85,15 @@ export function ProtectedRoute() {
     );
   }
 
-  // 4. Authenticated, but not authorized as active allowlisted ADMIN: Redirect to Access Denied
-  if (role !== 'ADMIN' || status !== 'ACTIVE' || !isAllowlisted) {
+  if (decision === 'REDIRECT_COORDINATOR') {
+    return <Navigate to="/coordinator" replace />;
+  }
+
+  if (decision === 'REDIRECT_PAYMENT_MANAGER') {
+    return <Navigate to="/payment-management" replace />;
+  }
+
+  if (decision === 'REDIRECT_ACCESS_DENIED') {
     return <Navigate to="/access-denied" replace />;
   }
 

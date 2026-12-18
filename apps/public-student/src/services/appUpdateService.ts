@@ -85,7 +85,7 @@ export function getClientVersion(): string {
   } catch {
     // Variable not defined in environment
   }
-  return '3.0.0';
+  return '5.8.0';
 }
 
 /**
@@ -607,6 +607,7 @@ export function getAppUpdateDiagnostics(): AppUpdateDiagnostics {
  * Resets service state for automated unit tests.
  */
 export function resetAppUpdateServiceForTesting(): void {
+  lastVisibilityCheckAt = 0;
   currentState = {
     hasUpdate: false,
     currentBuildId: getClientBuildId(),
@@ -647,6 +648,7 @@ export function subscribeToAppUpdates(callback: (state: AppUpdateState) => void)
 let activeInitializations = 0;
 let pollingIntervalId: number | null = null;
 let visibilityHandler: (() => void) | null = null;
+let lastVisibilityCheckAt = 0;
 
 /**
  * Initializes automatic background update checks on mount, tab visibility change, and intervals.
@@ -672,9 +674,14 @@ export function initializeAppUpdateService(): () => void {
       checkForAppUpdate();
     }, POLLING_INTERVAL_MS) as unknown as number;
 
-    // Check on tab focus / visibility
+    // Check on tab focus / visibility (throttled to at most once per 60 seconds to eliminate request bursts)
     visibilityHandler = () => {
       if (document.visibilityState === 'visible') {
+        const now = Date.now();
+        if (now - lastVisibilityCheckAt < 60000) {
+          return;
+        }
+        lastVisibilityCheckAt = now;
         diagnosticsState.visibilityCheckCount++;
         logDevDiagnostic('Tab visibility changed to visible, checking for updates...');
 

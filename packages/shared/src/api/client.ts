@@ -1,21 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
-
-const env = (import.meta as any).env || {};
-const supabaseUrl = env.VITE_SUPABASE_URL;
-const supabaseAnonKey = env.VITE_SUPABASE_ANON_KEY;
-
-
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.warn("Supabase URL or Anon Key is missing. Check your environment variables.");
-}
-
-
+import { resolveSupabaseConfig } from '../config/supabaseConfig';
 import { SUPABASE_AUTH_STORAGE_KEY } from '../utils/sessionLifecycle';
+
+const activeConfig = resolveSupabaseConfig();
 
 // Institutional browser authentication client with robust persistence across reloads, redirects, and tabs
 export const supabase = createClient(
-  supabaseUrl || 'https://placeholder.supabase.co',
-  supabaseAnonKey || 'placeholder-anon-key',
+  activeConfig.supabaseUrl,
+  activeConfig.supabaseAnonKey,
   {
     auth: {
       storage: typeof window !== 'undefined' ? window.localStorage : undefined,

@@ -1,5 +1,4 @@
 import type { ParticipantRecord } from '../types';
-import { exportToExcel } from '@kits-eos/shared';
 
 /**
  * Normalizes participant data into flat export rows.
@@ -104,6 +103,7 @@ export async function exportParticipantsToExcel(eventName: string, subEventName:
   const sanitizedSub = subEventName.replace(/[^a-zA-Z0-9_-]/g, '_');
   const dateStr = new Date().toISOString().slice(0, 10);
 
+  const { exportToExcel } = await import('@kits-eos/shared/src/utils/excelExport');
   await exportToExcel({
     filename: `KITS_EOS_${sanitizedEvent}_${sanitizedSub}_Participants_${dateStr}.xlsx`,
     title: `${eventName.toUpperCase()} — ${subEventName.toUpperCase()}`,

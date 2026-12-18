@@ -38,6 +38,38 @@ export interface PortalNotificationItem {
   broadcast_id?: string | null;
 }
 
+// Module-scoped cache and coalescer for get_portal_unread_count across multiple mounted instances
+const unreadCountCache: Record<string, { count: number; timestamp: number }> = {};
+const inFlightUnreadPromises = new Map<string, Promise<number | null>>();
+const globalEnsuredWelcome = new Set<string>();
+const UNREAD_CACHE_TTL_MS = 5000;
+const UNREAD_SYNC_EVENT = 'kits_eos_unread_count_sync';
+
+export function clearNotificationCenterCache(): void {
+  Object.keys(unreadCountCache).forEach((k) => delete unreadCountCache[k]);
+  inFlightUnreadPromises.clear();
+  globalEnsuredWelcome.clear();
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i);
+        if (key && key.startsWith('kits_eos_welcome_ensured_')) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+}
+
+function getNotificationScopeKey(portal: 'STUDENT' | 'COORDINATOR' | 'ADMIN', token?: string | null): string {
+  if (portal === 'COORDINATOR') {
+    return `coord_${token || 'unknown'}`;
+  }
+  return `${portal.toLowerCase()}_user`;
+}
+
 function resolveNotificationBadge(category: string, type: string) {
   const cat = (category || '').toUpperCase();
   const t = (type || '').toUpperCase();
@@ -130,10 +162,25 @@ export function NotificationCenter({
     isOpenRef.current = isOpen;
   }, [isOpen]);
 
-  // 1. Ensure welcome notification exactly once per user/coordinator
+  // 1. Ensure welcome notification exactly once per session/user/coordinator
   const ensureWelcome = useCallback(async () => {
-    if (hasEnsuredWelcome.current) return;
+    const scopeKey = getNotificationScopeKey(portal, token);
+    if (globalEnsuredWelcome.has(scopeKey) || hasEnsuredWelcome.current) return;
+
+    if (typeof sessionStorage !== 'undefined') {
+      const storageKey = `kits_eos_welcome_ensured_${scopeKey}`;
+      if (sessionStorage.getItem(storageKey)) {
+        globalEnsuredWelcome.add(scopeKey);
+        hasEnsuredWelcome.current = true;
+        return;
+      }
+    }
+
     if (portal === 'COORDINATOR' && !token) return;
+
+    globalEnsuredWelcome.add(scopeKey);
+    hasEnsuredWelcome.current = true;
+
     try {
       if (portal !== 'COORDINATOR') {
         const { data: { session } } = await supabase.auth.getSession();
@@ -142,34 +189,70 @@ export function NotificationCenter({
       await supabase.rpc('ensure_welcome_notification', {
         p_token: token || null
       });
-      hasEnsuredWelcome.current = true;
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(`kits_eos_welcome_ensured_${scopeKey}`, '1');
+      }
     } catch {
       // Non-blocking
     }
   }, [token, portal]);
 
-  // 2. Fetch authoritative unread count
-  const fetchUnreadCount = useCallback(async () => {
+  // 2. Fetch authoritative unread count with request coalescing and micro-caching
+  const fetchUnreadCount = useCallback(async (forceRefresh: boolean = false) => {
     if (portal === 'COORDINATOR' && !token) {
       setUnreadCount(0);
       return;
     }
-    try {
-      if (portal !== 'COORDINATOR') {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.user) {
-          setUnreadCount(0);
-          return;
+
+    const cacheKey = getNotificationScopeKey(portal, token);
+    const now = Date.now();
+
+    // Check micro-cache (valid for 5s) unless explicitly invalidated by Realtime or read-on-open
+    const cached = unreadCountCache[cacheKey];
+    if (!forceRefresh && cached && (now - cached.timestamp < UNREAD_CACHE_TTL_MS)) {
+      setUnreadCount(cached.count);
+      return;
+    }
+
+    if (forceRefresh) {
+      delete unreadCountCache[cacheKey];
+    }
+
+    // Coalesce in-flight requests for the same cacheKey
+    let inFlight = forceRefresh ? undefined : inFlightUnreadPromises.get(cacheKey);
+    if (!inFlight) {
+      inFlight = (async () => {
+        try {
+          if (portal !== 'COORDINATOR') {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session?.user) {
+              return 0;
+            }
+          }
+          const { data, error: err } = await supabase.rpc('get_portal_unread_count', {
+            p_token: token || null
+          });
+          if (!err && typeof data === 'number') {
+            unreadCountCache[cacheKey] = { count: data, timestamp: Date.now() };
+            // Broadcast count to any other mounted NotificationCenter instances
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent(UNREAD_SYNC_EVENT, { detail: { cacheKey, count: data } }));
+            }
+            return data;
+          }
+          return null;
+        } catch {
+          return null;
+        } finally {
+          inFlightUnreadPromises.delete(cacheKey);
         }
-      }
-      const { data, error: err } = await supabase.rpc('get_portal_unread_count', {
-        p_token: token || null
-      });
-      if (!err && typeof data === 'number') {
-        setUnreadCount(data);
-      }
-    } catch {
-      // Non-blocking
+      })();
+      inFlightUnreadPromises.set(cacheKey, inFlight);
+    }
+
+    const count = await inFlight;
+    if (count !== null && typeof count === 'number') {
+      setUnreadCount(count);
     }
   }, [token, portal]);
 
@@ -224,7 +307,15 @@ export function NotificationCenter({
         setNotifications((prev) =>
           prev.map((n) => (unreadIds.includes(n.id) ? { ...n, is_read: true, read_at: nowIso } : n))
         );
-        setUnreadCount((prev) => Math.max(0, prev - unreadIds.length));
+        const cacheKey = getNotificationScopeKey(portal, token);
+        setUnreadCount((prev) => {
+          const next = Math.max(0, prev - unreadIds.length);
+          unreadCountCache[cacheKey] = { count: next, timestamp: Date.now() };
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(UNREAD_SYNC_EVENT, { detail: { cacheKey, count: next } }));
+          }
+          return next;
+        });
 
         // 2. Authoritative backend RPC to persist read_at and is_read in database
         try {
@@ -235,7 +326,7 @@ export function NotificationCenter({
 
           if (markErr) {
             console.warn('[NotificationCenter] Notice marking read on server:', markErr);
-            fetchUnreadCountRef.current();
+            fetchUnreadCountRef.current(true);
           } else {
             unreadIds.forEach((id) => alreadyMarkedIdsRef.current.add(id));
           }
@@ -249,19 +340,34 @@ export function NotificationCenter({
     } finally {
       setIsLoading(false);
     }
-  }, [token]);
+  }, [token, portal]);
 
   const fetchAndAutoMarkRef = useRef(fetchAndAutoMarkNotifications);
   useEffect(() => {
     fetchAndAutoMarkRef.current = fetchAndAutoMarkNotifications;
   }, [fetchAndAutoMarkNotifications]);
 
-  // Setup on mount: ensure welcome notification + initial unread count
+  // Setup on mount: fetch unread count and trigger welcome concurrently (non-blocking)
   useEffect(() => {
-    ensureWelcome().then(() => {
-      fetchUnreadCountRef.current();
-    });
-  }, [ensureWelcome]);
+    fetchUnreadCount();
+    ensureWelcome();
+
+    // Listen for sync events from any other mounted NotificationCenter instances
+    const handleSync = (e: Event) => {
+      const customEvent = e as CustomEvent<{ cacheKey: string; count: number }>;
+      const cacheKey = getNotificationScopeKey(portal, token);
+      if (customEvent.detail && customEvent.detail.cacheKey === cacheKey) {
+        setUnreadCount(customEvent.detail.count);
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(UNREAD_SYNC_EVENT, handleSync);
+      return () => {
+        window.removeEventListener(UNREAD_SYNC_EVENT, handleSync);
+      };
+    }
+  }, [fetchUnreadCount, ensureWelcome, portal, token]);
 
   // Periodic polling & Window focus refresh (Runs for ALL portals including Coordinator)
   useEffect(() => {
@@ -335,7 +441,7 @@ export function NotificationCenter({
               filter: `user_id=eq.${session.user.id}`
             },
             () => {
-              fetchUnreadCountRef.current();
+              fetchUnreadCountRef.current(true);
               if (isOpenRef.current) {
                 fetchAndAutoMarkRef.current();
               }
@@ -620,3 +726,5 @@ export function NotificationCenter({
     </div>
   );
 }
+
+export default NotificationCenter;

@@ -235,4 +235,61 @@ describe('Event Registration Safe Concurrency & Retry Guard (SubEventRegisterCon
 
     expect(isTransientPermanent).toBe(false);
   });
+
+  // Scenario 13: MEMBER_ALREADY_REGISTERED does not falsely lock out the team leader
+  it('keeps form editable on DETAILS when a teammate (not the leader) is already registered', async () => {
+    const rpcRes = {
+      data: {
+        success: false,
+        code: 'MEMBER_ALREADY_REGISTERED',
+        message: 'Participant Jane Doe (21JR1A0502, KITS) is already registered in this sub-event.',
+      },
+      error: null,
+    };
+
+    const committedRegForLeader = null; // Leader is NOT registered
+    let isAlreadyRegistered = false;
+    let step = 'PROCESSING';
+    let submitError: string | null = null;
+
+    if (rpcRes.data.success === false && rpcRes.data.code === 'MEMBER_ALREADY_REGISTERED') {
+      if (committedRegForLeader) {
+        step = 'CONFIRMED';
+      } else {
+        submitError = rpcRes.data.message;
+        step = 'DETAILS';
+      }
+    }
+
+    expect(isAlreadyRegistered).toBe(false);
+    expect(step).toBe('DETAILS');
+    expect(submitError).toContain('already registered in this sub-event');
+  });
+
+  // Scenario 14: Deterministic rejection returned during retry terminates cleanly without pending banner
+  it('handles deterministic rejection on retry without falling into pending-verification state', () => {
+    const retryRes = {
+      data: {
+        success: false,
+        code: 'EVENT_CLOSED',
+        message: 'This competition has already concluded',
+      },
+      error: null,
+    };
+
+    let step = 'PROCESSING';
+    let submitError: string | null = null;
+    let isPendingVerification = false;
+
+    if (retryRes.data && retryRes.data.success === false) {
+      submitError = retryRes.data.message;
+      step = 'REVIEW';
+    } else {
+      isPendingVerification = true;
+    }
+
+    expect(isPendingVerification).toBe(false);
+    expect(step).toBe('REVIEW');
+    expect(submitError).toBe('This competition has already concluded');
+  });
 });

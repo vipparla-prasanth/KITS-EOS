@@ -6,7 +6,7 @@
  * and seamless roundtrip export for KITS-EOS assessments.
  */
 
-import type { AssessmentQuestion, QuestionType } from '../types/models';
+import type { AssessmentQuestion, QuestionType, AnswerMode } from '../types/models';
 
 export const QUESTION_BANK_CSV_HEADERS = [
   'sort_order',
@@ -19,7 +19,6 @@ export const QUESTION_BANK_CSV_HEADERS = [
   'option_5',
   'correct_answer',
   'marks',
-  'time_limit_seconds',
   'explanation',
 ] as const;
 
@@ -28,6 +27,7 @@ export type QuestionBankCsvHeader = typeof QUESTION_BANK_CSV_HEADERS[number];
 export interface ParsedImportQuestion {
   sort_order: number;
   question_type: QuestionType;
+  answer_mode?: AnswerMode;
   question_text: string;
   points: number;
   time_limit_seconds: number;
@@ -187,8 +187,8 @@ export function parseCsvRows(csvText: string): string[][] {
 
 /**
  * Generates the canonical Question Bank CSV template.
- * Includes column documentation and exemplary rows for all supported question types (MCQ and True/False).
- * Contains pure English-language questions only, with correct answer keys and optional explanation.
+ * Includes column documentation and exemplary rows for all supported question types (MCQ, TRUE_FALSE, and DESCRIPTIVE).
+ * Contains pure English-language questions only, with correct answer keys for objective items and optional explanation.
  */
 export function generateQuestionBankTemplateCsv(): string {
   const header = QUESTION_BANK_CSV_HEADERS.join(',');
@@ -206,7 +206,6 @@ export function generateQuestionBankTemplateCsv(): string {
       '',
       2, // Option 2 (B) is correct
       5,
-      30,
       'Binary search divides the search space in half at each logarithmic step.',
     ],
     // 2. 5-option MCQ with code snippet and quotation
@@ -221,7 +220,6 @@ export function generateQuestionBankTemplateCsv(): string {
       'Compilation error',
       4,
       5,
-      45,
       'Modifying a variable multiple times without an intervening sequence point invokes undefined behavior in standard C.',
     ],
     // 3. True / False question
@@ -236,7 +234,6 @@ export function generateQuestionBankTemplateCsv(): string {
       '',
       'True',
       2,
-      20,
       'Primitives in JavaScript are immutable and passed by value.',
     ],
     // 4. Question with empty marks (illustrating automatic default marks application)
@@ -251,8 +248,35 @@ export function generateQuestionBankTemplateCsv(): string {
       '',
       3,
       '', // Empty marks -> configurable default marks applied automatically on import!
-      30,
       'The HAVING clause filters groups after the aggregate functions have been computed.',
+    ],
+    // 5. Multiple-answer MCQ with multiple correct options (comma-separated indices e.g. 1, 3, 4)
+    [
+      5,
+      'MCQ',
+      'Which of the following are ACID properties in database management systems? (Select all that apply)',
+      'Atomicity',
+      'Concurrency',
+      'Isolation',
+      'Durability',
+      '',
+      '1, 3, 4', // Multiple correct options: A, C, D
+      5,
+      'ACID properties are Atomicity, Consistency, Isolation, and Durability.',
+    ],
+    // 6. Descriptive question (requires manual evaluation by coordinator)
+    [
+      6,
+      'DESCRIPTIVE',
+      'Explain the difference between a process and a thread in operating systems.',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '', // No predefined correct answer
+      10,
+      'A process is an executing program with independent address space; a thread is a lightweight execution unit sharing process resources.',
     ],
   ];
 
@@ -285,7 +309,6 @@ export function exportQuestionsToCsv(
     const qType: QuestionType = q.question_type || 'MCQ';
     const qText = q.question_text || '';
     const marks = q.points ?? 5;
-    const timeLimit = q.time_limit_seconds ?? 30;
     const explanation = (q as any).explanation || '';
 
     let opt1 = '';
@@ -297,6 +320,7 @@ export function exportQuestionsToCsv(
 
     if (qType === 'MCQ') {
       const opts = (q.options || []).slice(0, 5);
+      const correctIndices: number[] = [];
       opts.forEach((opt, idx) => {
         const text = opt.option_text || '';
         if (idx === 0) opt1 = text;
@@ -306,10 +330,10 @@ export function exportQuestionsToCsv(
         else if (idx === 4) opt5 = text;
 
         if (opt.is_correct) {
-          // Export 1-based index (e.g., 1, 2, 3, 4, 5)
-          correctAnswerStr = String(idx + 1);
+          correctIndices.push(idx + 1);
         }
       });
+      correctAnswerStr = correctIndices.join(', ');
     } else if (qType === 'TRUE_FALSE') {
       opt1 = 'True';
       opt2 = 'False';
@@ -324,6 +348,13 @@ export function exportQuestionsToCsv(
         );
         correctAnswerStr = trueOpt ? 'True' : 'False';
       }
+    } else if (qType === 'DESCRIPTIVE') {
+      opt1 = '';
+      opt2 = '';
+      opt3 = '';
+      opt4 = '';
+      opt5 = '';
+      correctAnswerStr = '';
     }
 
     const rowCells = [
@@ -337,7 +368,6 @@ export function exportQuestionsToCsv(
       opt5,
       correctAnswerStr,
       marks,
-      timeLimit,
       explanation,
     ];
 
@@ -453,7 +483,7 @@ export async function readTextFromFile(file: File | Blob, timeoutMs = 10000): Pr
   }
 }
 
-export const QUESTION_BANK_HEADER_ALIASES: Record<QuestionBankCsvHeader, string[]> = {
+export const QUESTION_BANK_HEADER_ALIASES: Record<QuestionBankCsvHeader | 'time_limit_seconds', string[]> = {
   sort_order: ['sort_order', 'sortorder', 'sl_no', 's_no', 'sno', 'order', 'question_number', 'q_no', 'qno'],
   question_type: ['question_type', 'questiontype', 'type', 'q_type', 'qtype'],
   question_text: ['question_text', 'questiontext', 'question', 'question_title', 'q_text', 'prompt'],
@@ -493,7 +523,7 @@ export function parseQuestionBankCsv(
     desanitizeCsvFormula(h.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/\s+/g, '_'))
   );
 
-  const findHeaderIdx = (canonical: QuestionBankCsvHeader): number => {
+  const findHeaderIdx = (canonical: QuestionBankCsvHeader | 'time_limit_seconds'): number => {
     const aliases = QUESTION_BANK_HEADER_ALIASES[canonical] || [canonical];
     for (const alias of aliases) {
       const idx = rawHeader.indexOf(alias);
@@ -518,10 +548,20 @@ export function parseQuestionBankCsv(
   };
 
   // Check required header columns
+  const hasObjectiveRows =
+    colIdx.question_type === -1 ||
+    rawRows.slice(1).some((row) => {
+      const typeCell =
+        colIdx.question_type >= 0 && colIdx.question_type < row.length
+          ? desanitizeCsvFormula(row[colIdx.question_type].trim()).toUpperCase()
+          : '';
+      return typeCell !== 'DESCRIPTIVE';
+    });
+
   const missingHeaders: string[] = [];
   if (colIdx.question_type === -1) missingHeaders.push('question_type');
   if (colIdx.question_text === -1) missingHeaders.push('question_text');
-  if (colIdx.correct_answer === -1) missingHeaders.push('correct_answer');
+  if (colIdx.correct_answer === -1 && hasObjectiveRows) missingHeaders.push('correct_answer');
 
   if (missingHeaders.length > 0) {
     return {
@@ -568,7 +608,10 @@ export function parseQuestionBankCsv(
       errors.push({
         rowNumber: rowNum,
         field: 'question_text',
-        message: 'Question text cannot be empty.',
+        message:
+          rawType === 'DESCRIPTIVE'
+            ? 'Descriptive question text is missing and cannot be empty.'
+            : 'Question text cannot be empty.',
       });
       continue;
     }
@@ -587,35 +630,64 @@ export function parseQuestionBankCsv(
     seenQuestionTexts.add(normalizedTextKey);
 
     // Validate Question Type
-    if (rawType !== 'MCQ' && rawType !== 'TRUE_FALSE') {
+    if (rawType !== 'MCQ' && rawType !== 'TRUE_FALSE' && rawType !== 'DESCRIPTIVE') {
       errors.push({
         rowNumber: rowNum,
         questionTextSnippet: textSnippet,
         field: 'question_type',
-        message: `Unsupported question type "${rawType}". Supported types are "MCQ" and "TRUE_FALSE".`,
+        message: `Unsupported question type "${rawType}". Invalid question type; supported types are "MCQ", "TRUE_FALSE", and "DESCRIPTIVE".`,
       });
       continue;
     }
 
-    // Validate Marks
+    // Validate Marks (strict positive finite decimal up to NUMERIC(8,2))
     let points = configuredDefaultMarks;
     let marksWasDefaulted = false;
     if (rawMarks === '') {
-      points = configuredDefaultMarks;
-      marksWasDefaulted = true;
-      defaultMarksAppliedCount++;
-    } else {
-      const parsedMarks = parseFloat(rawMarks);
-      if (isNaN(parsedMarks) || parsedMarks < 0) {
+      if (!Number.isFinite(configuredDefaultMarks) || configuredDefaultMarks <= 0) {
         errors.push({
           rowNumber: rowNum,
           questionTextSnippet: textSnippet,
           field: 'marks',
-          message: `Invalid marks value "${rawMarks}". Marks must be a non-negative number, or left empty to use the default.`,
+          message:
+            rawType === 'DESCRIPTIVE'
+              ? 'Descriptive maximum marks must be greater than zero.'
+              : 'Default marks must be greater than zero.',
         });
         continue;
       }
-      points = parsedMarks;
+      points = Number(configuredDefaultMarks.toFixed(2));
+      marksWasDefaulted = true;
+      defaultMarksAppliedCount++;
+    } else {
+      const isStrictDecimal = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(rawMarks);
+      const parsedMarks = isStrictDecimal ? Number(rawMarks) : Number(rawMarks);
+      const roundedMarks = Number.isFinite(parsedMarks) ? Number(parsedMarks.toFixed(2)) : NaN;
+      if (
+        !isStrictDecimal ||
+        !Number.isFinite(parsedMarks) ||
+        parsedMarks <= 0 ||
+        roundedMarks <= 0 ||
+        roundedMarks > 999999.99
+      ) {
+        const isZeroOrNegative =
+          /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(rawMarks) && Number(rawMarks) <= 0;
+        errors.push({
+          rowNumber: rowNum,
+          questionTextSnippet: textSnippet,
+          field: 'marks',
+          message:
+            rawType === 'DESCRIPTIVE'
+              ? isZeroOrNegative
+                ? 'Descriptive maximum marks must be greater than zero.'
+                : `Invalid descriptive maximum marks "${rawMarks}". Maximum marks must be a positive number greater than zero.`
+              : isZeroOrNegative
+              ? `Invalid marks value "${rawMarks}". Marks must be greater than zero.`
+              : `Invalid marks value "${rawMarks}". Marks must be a positive number greater than zero, or left empty to use the default.`,
+        });
+        continue;
+      }
+      points = roundedMarks;
     }
 
     // Validate Time Limit Seconds
@@ -673,47 +745,70 @@ export function parseQuestionBankCsv(
         continue;
       }
 
-      // Resolve correct answer index (1-based: 1..5, letters: A..E, or matching option text)
-      let correctIndex = -1;
-      const parsedIndex = parseInt(rawCorrect, 10);
-      if (!isNaN(parsedIndex) && parsedIndex >= 1 && parsedIndex <= rawOptions.length) {
-        correctIndex = parsedIndex - 1;
-      } else {
-        // Check letter notation (A, B, C, D, E)
-        const letterMatch = rawCorrect.toUpperCase();
-        const letterMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, E: 4 };
-        if (letterMap[letterMatch] !== undefined && letterMap[letterMatch] < rawOptions.length) {
-          correctIndex = letterMap[letterMatch];
+      // Resolve correct answer index or indices (e.g., "2", "B", "1, 3", "A, C", "1;3", or matching option texts)
+      const tokens = rawCorrect.split(/[,;]/).map((t) => t.trim()).filter((t) => t.length > 0);
+      const letterMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, E: 4 };
+      const correctIndicesSet = new Set<number>();
+      let hasTokenError = false;
+
+      for (const token of tokens) {
+        let tokenIndex = -1;
+        const parsedIndex = parseInt(token, 10);
+        if (!isNaN(parsedIndex) && parsedIndex >= 1 && parsedIndex <= rawOptions.length) {
+          tokenIndex = parsedIndex - 1;
         } else {
-          // Check exact text match against options
-          const matchIdx = rawOptions.findIndex(
-            (opt) => opt.toLowerCase() === rawCorrect.toLowerCase()
-          );
-          if (matchIdx !== -1) {
-            correctIndex = matchIdx;
+          const letterMatch = token.toUpperCase();
+          if (letterMap[letterMatch] !== undefined && letterMap[letterMatch] < rawOptions.length) {
+            tokenIndex = letterMap[letterMatch];
+          } else {
+            const matchIdx = rawOptions.findIndex(
+              (opt) => opt.toLowerCase() === token.toLowerCase()
+            );
+            if (matchIdx !== -1) {
+              tokenIndex = matchIdx;
+            }
           }
         }
+
+        if (tokenIndex === -1) {
+          errors.push({
+            rowNumber: rowNum,
+            questionTextSnippet: textSnippet,
+            field: 'correct_answer',
+            message: `Invalid correct answer token "${token}". Must be an option number (1-${rawOptions.length}), letter (A-${String.fromCharCode(64 + rawOptions.length)}), or exact option text.`,
+          });
+          hasTokenError = true;
+          break;
+        }
+
+        correctIndicesSet.add(tokenIndex);
       }
 
-      if (correctIndex === -1) {
+      if (hasTokenError) {
+        continue;
+      }
+
+      if (correctIndicesSet.size === 0) {
         errors.push({
           rowNumber: rowNum,
           questionTextSnippet: textSnippet,
           field: 'correct_answer',
-          message: `Invalid correct answer "${rawCorrect}". Must be an option number (1-${rawOptions.length}), letter (A-${String.fromCharCode(64 + rawOptions.length)}), or exact option text.`,
+          message: 'No valid correct options found for MCQ question.',
         });
         continue;
       }
 
+      const isMultiCorrect = correctIndicesSet.size > 1;
       const formattedOptions = rawOptions.map((optText, idx) => ({
         option_text: optText,
-        is_correct: idx === correctIndex,
+        is_correct: correctIndicesSet.has(idx),
         sort_order: idx + 1,
       }));
 
       validQuestions.push({
         sort_order: sortOrder,
         question_type: 'MCQ',
+        answer_mode: isMultiCorrect ? 'MULTIPLE' : 'SINGLE',
         question_text: qText,
         points,
         time_limit_seconds: timeLimit,
@@ -723,6 +818,22 @@ export function parseQuestionBankCsv(
         marks_was_defaulted: marksWasDefaulted,
       });
     } else if (rawType === 'TRUE_FALSE') {
+      const extraTfOptions = [
+        getCell(colIdx.option_3),
+        getCell(colIdx.option_4),
+        getCell(colIdx.option_5),
+      ].filter((opt) => opt.length > 0);
+
+      if (extraTfOptions.length > 0) {
+        errors.push({
+          rowNumber: rowNum,
+          questionTextSnippet: textSnippet,
+          field: 'options',
+          message: 'True/False questions must not contain unused options in option_3 through option_5.',
+        });
+        continue;
+      }
+
       if (!rawCorrect) {
         errors.push({
           rowNumber: rowNum,
@@ -767,8 +878,51 @@ export function parseQuestionBankCsv(
         correct_boolean: boolValue,
         marks_was_defaulted: marksWasDefaulted,
       });
+    } else if (rawType === 'DESCRIPTIVE') {
+      const populatedDescriptiveOptions = [
+        getCell(colIdx.option_1),
+        getCell(colIdx.option_2),
+        getCell(colIdx.option_3),
+        getCell(colIdx.option_4),
+        getCell(colIdx.option_5),
+      ].filter((opt) => opt.length > 0);
+
+      if (populatedDescriptiveOptions.length > 0) {
+        errors.push({
+          rowNumber: rowNum,
+          questionTextSnippet: textSnippet,
+          field: 'options',
+          message: 'Descriptive questions must not contain MCQ options. Leave option_1 through option_5 empty.',
+        });
+        continue;
+      }
+
+      if (rawCorrect.length > 0) {
+        errors.push({
+          rowNumber: rowNum,
+          questionTextSnippet: textSnippet,
+          field: 'correct_answer',
+          message: 'Descriptive questions must not have a correct_answer value. Leave correct_answer empty.',
+        });
+        continue;
+      }
+
+      validQuestions.push({
+        sort_order: sortOrder,
+        question_type: 'DESCRIPTIVE',
+        answer_mode: 'SINGLE',
+        question_text: qText,
+        points,
+        time_limit_seconds: timeLimit,
+        explanation: explanation || undefined,
+        options: [],
+        correct_boolean: null,
+        marks_was_defaulted: marksWasDefaulted,
+      });
     }
   }
+
+  validQuestions.sort((a, b) => a.sort_order - b.sort_order);
 
   const totalEvaluated = rawRows.length - 1;
   const isAllValid = errors.length === 0 && validQuestions.length > 0;

@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import type { EventItem } from '../types';
 import { fetchActiveEvents } from '../services/fallbackData';
-import { EventModal } from './EventModal';
+const EventModal = lazy(() => import('./EventModal').then((m) => ({ default: m.EventModal })));
 import {
   Search,
   Calendar,
@@ -319,7 +319,9 @@ export function PublicPortal() {
 
       {/* Event Details Drilldown Modal */}
       {selectedEvent && (
-        <EventModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+        <Suspense fallback={null}>
+          <EventModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+        </Suspense>
       )}
     </div>
   );

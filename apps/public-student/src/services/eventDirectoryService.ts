@@ -1,5 +1,4 @@
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { exportToExcel } from '@kits-eos/shared/src/utils/export';
 
 export interface EventDirectoryItem {
   id: string;
@@ -127,7 +126,8 @@ export async function downloadEventDirectoryExcel(): Promise<{ count: number }> 
     item.coordinator,
   ]);
 
-  exportToExcel({
+  const { exportToExcel } = await import('@kits-eos/shared/src/utils/excelExport');
+  await exportToExcel({
     filename: 'KITS-EOS-Event-Directory.xlsx',
     title: 'OFFICIAL EVENT, VENUE & COORDINATOR DIRECTORY',
     subtitle: 'KITS Akshar Institute of Technology • Campus Operations',

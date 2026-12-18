@@ -30,6 +30,41 @@ export const DEPARTMENTS = [
 export type Department = (typeof DEPARTMENTS)[number] | string;
 
 /**
+ * Restricted department options shown exclusively inside the EVALIX Assessment Module
+ * (Student Assessment registration/entry and Coordinator/Admin cohort filters).
+ * Event Management and general registration flows continue to use `DEPARTMENTS`.
+ */
+export const ASSESSMENT_DEPARTMENTS = [
+  'Information Technology',
+  'Data Science',
+  'Artificial Intelligence and Machine Learning',
+  'Electronics and Communication Engineering',
+  'Computer Science Engineering',
+] as const;
+
+export type AssessmentDepartment = (typeof ASSESSMENT_DEPARTMENTS)[number];
+
+/**
+ * Maps each EVALIX assessment department display label to the existing canonical
+ * department value stored in `student_profiles` and historical assessment records.
+ */
+export const ASSESSMENT_DEPARTMENT_CANONICAL_MAP: Record<AssessmentDepartment, string> = {
+  'Information Technology': 'Information Technology',
+  'Data Science': 'Data Science',
+  'Artificial Intelligence and Machine Learning': 'Artificial Intelligence & Machine Learning',
+  'Electronics and Communication Engineering': 'Electronics and Communication Engineering',
+  'Computer Science Engineering': 'Computer Science and Engineering',
+};
+
+const CANONICAL_TO_ASSESSMENT_LABEL: Record<string, AssessmentDepartment> = {
+  'Information Technology': 'Information Technology',
+  'Data Science': 'Data Science',
+  'Artificial Intelligence & Machine Learning': 'Artificial Intelligence and Machine Learning',
+  'Electronics and Communication Engineering': 'Electronics and Communication Engineering',
+  'Computer Science and Engineering': 'Computer Science Engineering',
+};
+
+/**
  * Pinned Top Colleges (must always appear first and retain exact order)
  */
 export const PINNED_COLLEGES = [
@@ -168,18 +203,109 @@ export function normalizeAcademicYear(year: number | string | null | undefined):
 
 export function normalizeDepartment(dept?: string | null): string {
   if (!dept) return '';
-  const d = dept.trim().toLowerCase();
-  if (d === 'all' || d === 'all departments') return ALL_DEPARTMENTS_OPTION;
-  if (d.includes('computer science') || d === 'cse' || d === 'computer_science') return 'Computer Science and Engineering';
-  if (d.includes('data science') && !d.includes('artificial')) return 'Data Science';
-  if (d.includes('artificial intelligence') && d.includes('data science')) return 'Artificial Intelligence and Data Science';
-  if (d.includes('artificial intelligence') && (d.includes('machine learning') || d.includes('aiml'))) return 'Artificial Intelligence & Machine Learning';
-  if (d.includes('information technology') || d === 'it') return 'Information Technology';
-  if (d.includes('electronics and communication') || d === 'ece') return 'Electronics and Communication Engineering';
-  if (d.includes('electrical and electronics') || d === 'eee') return 'Electrical and Electronics Engineering';
-  if (d.includes('mechanical') || d === 'mech') return 'Mechanical Engineering';
+  const d = dept.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (d === 'all' || d === 'all departments' || d === 'all depts') return ALL_DEPARTMENTS_OPTION;
+  if (d === 'csbs' || d.includes('business systems')) return 'Computer Science and Business Systems';
+  if (d.includes('cyber') || d === 'csc') return 'CSE (Cyber Security)';
+  if (d === 'ds' || d === 'data_science' || (d.includes('data science') && !d.includes('artificial'))) {
+    return 'Data Science';
+  }
+  if (d === 'aids' || d === 'ai&ds' || (d.includes('artificial intelligence') && d.includes('data science'))) {
+    return 'Artificial Intelligence and Data Science';
+  }
+  if (
+    d === 'aiml' ||
+    d === 'ai&ml' ||
+    d === 'csm' ||
+    (d.includes('artificial intelligence') && (d.includes('machine learning') || d.includes('aiml')))
+  ) {
+    return 'Artificial Intelligence & Machine Learning';
+  }
+  if (d === 'it' || d.includes('information technology')) return 'Information Technology';
+  if (d === 'ece' || d.includes('electronics and communication') || d.includes('electronics & communication')) {
+    return 'Electronics and Communication Engineering';
+  }
+  if (d === 'eee' || d.includes('electrical and electronics') || d.includes('electrical & electronics')) {
+    return 'Electrical and Electronics Engineering';
+  }
+  if (d.includes('computer science') || d === 'cse' || d === 'computer_science' || d === 'cs') {
+    return 'Computer Science and Engineering';
+  }
+  if (d === 'mech' || d.includes('mechanical')) return 'Mechanical Engineering';
   if (d.includes('civil')) return 'Civil Engineering';
   return dept.trim();
+}
+
+/**
+ * Resolves any department alias/canonical value to its EVALIX Assessment display label
+ * if it belongs to the 5 allowed assessment departments, or returns null otherwise.
+ */
+export function toAssessmentDepartmentLabel(dept?: string | null): AssessmentDepartment | null {
+  const canonical = normalizeDepartment(dept);
+  if (!canonical || canonical === ALL_DEPARTMENTS_OPTION) return null;
+  return CANONICAL_TO_ASSESSMENT_LABEL[canonical] || null;
+}
+
+/**
+ * Resolves a submitted assessment department (either display label or canonical code)
+ * to the canonical database department value, or returns null if unsupported.
+ */
+export function mapAssessmentDepartmentToCanonical(dept?: string | null): string | null {
+  const label = toAssessmentDepartmentLabel(dept);
+  if (!label) return null;
+  return ASSESSMENT_DEPARTMENT_CANONICAL_MAP[label];
+}
+
+/**
+ * Checks whether a department is one of the 5 permitted EVALIX Assessment departments.
+ */
+export function isAllowedAssessmentDepartment(dept?: string | null): boolean {
+  return toAssessmentDepartmentLabel(dept) !== null;
+}
+
+/**
+ * Case- and alias-insensitive department matching for cohort filters.
+ */
+export function matchesCohortDepartment(candidateDept?: string | null, selectedDept?: string | null): boolean {
+  if (!selectedDept || selectedDept === 'ALL' || selectedDept === ALL_DEPARTMENTS_OPTION) return true;
+  if (!candidateDept || !candidateDept.trim()) return false;
+  const candNorm = normalizeDepartment(candidateDept);
+  const selNorm = normalizeDepartment(selectedDept);
+  return candNorm.toLowerCase() === selNorm.toLowerCase();
+}
+
+/**
+ * Canonical academic year matching ("2" matches "2nd Year", "2ND", etc.).
+ */
+export function matchesCohortYear(candidateYear?: string | number | null, selectedYear?: string | null): boolean {
+  if (!selectedYear || selectedYear === 'ALL' || selectedYear === ALL_YEARS_OPTION) return true;
+  if (candidateYear === null || candidateYear === undefined || String(candidateYear).trim() === '') return false;
+  const rawCand = String(candidateYear).trim();
+  const candNorm = normalizeAcademicYear(rawCand) || rawCand;
+  const selNorm = normalizeAcademicYear(selectedYear) || selectedYear.trim();
+  return candNorm.toLowerCase() === selNorm.toLowerCase();
+}
+
+/**
+ * Canonical section matching ("B" matches "Section B", custom section matches exact trimmed uppercase).
+ */
+export function matchesCohortSection(candidateSection?: string | null, selectedSection?: string | null): boolean {
+  if (!selectedSection || selectedSection === 'ALL' || selectedSection === ALL_SECTIONS_OPTION) return true;
+  if (!candidateSection || !candidateSection.trim()) return false;
+  const parts = candidateSection
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const selLetter = normalizeSectionLetter(selectedSection);
+  const selNorm = normalizeSection(selectedSection).toLowerCase();
+
+  return parts.some((part) => {
+    const partLetter = normalizeSectionLetter(part);
+    if (selLetter && partLetter) {
+      return selLetter === partLetter;
+    }
+    return normalizeSection(part).toLowerCase() === selNorm;
+  });
 }
 
 export function normalizeSection(sec?: string | null): string {
@@ -298,6 +424,7 @@ export function checkAssessmentEligibility(
     eligible_year?: string | null;
     eligible_department?: string | null;
     eligible_section?: string | null;
+    eligible_sections?: string[] | null;
   } | null
 ): EligibilityEvaluation {
   const profileYear = normalizeAcademicYear(profile?.year_of_study);
@@ -374,28 +501,45 @@ export function checkAssessmentEligibility(
     }
   }
 
-  // 3. Check Section
-  if (
-    assessment.eligible_section &&
-    assessment.eligible_section !== ALL_SECTIONS_OPTION &&
-    assessment.eligible_section.toUpperCase() !== 'ALL'
-  ) {
-    const targetSection = normalizeSection(assessment.eligible_section);
+  // 3. Check Section(s)
+  const rawSections: string[] = [];
+  if (Array.isArray(assessment.eligible_sections) && assessment.eligible_sections.length > 0) {
+    rawSections.push(...assessment.eligible_sections);
+  } else if (assessment.eligible_section) {
+    rawSections.push(
+      ...assessment.eligible_section
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+  }
+
+  const restrictedSections = rawSections.filter(
+    (s) => s !== ALL_SECTIONS_OPTION && s.toUpperCase() !== 'ALL'
+  );
+  const includesAllSections = rawSections.some(
+    (s) => s === ALL_SECTIONS_OPTION || s.toUpperCase() === 'ALL'
+  );
+
+  if (restrictedSections.length > 0 && !includesAllSections) {
+    const normalizedTargets = restrictedSections.map((s) => normalizeSection(s));
     let isSecMatch = false;
 
     if (rawStudentSection === 'OTHER') {
       const customSec = profile?.other_section ? profile.other_section.trim().toUpperCase() : '';
-      const targetSecUpper = assessment.eligible_section.trim().toUpperCase();
-      // Custom section student matches if target is 'OTHER', 'Other', or exact custom section name
-      isSecMatch = (targetSecUpper === 'OTHER' || (customSec.length > 0 && customSec === targetSecUpper));
+      isSecMatch = restrictedSections.some((target) => {
+        const targetUpper = target.trim().toUpperCase();
+        // Custom section student matches if target is 'OTHER', 'Other', or exact custom section name
+        return targetUpper === 'OTHER' || (customSec.length > 0 && customSec === targetUpper);
+      });
     } else if (rawStudentSection && VALID_SECTION_LETTERS.includes(rawStudentSection as any)) {
-      isSecMatch = (studentSection === targetSection);
+      isSecMatch = Boolean(studentSection && normalizedTargets.includes(studentSection));
     }
 
     if (!isSecMatch) {
       return {
         eligible: false,
-        reason: `This assessment is restricted to ${targetSection} (your profile indicates ${studentSectionDisplay || 'No section assigned'}).`,
+        reason: `This assessment is restricted to ${normalizedTargets.join(', ')} (your profile indicates ${studentSectionDisplay || 'No section assigned'}).`,
         studentYear: profileYear,
         studentDept,
         studentSection: studentSectionDisplay,
@@ -409,5 +553,157 @@ export function checkAssessmentEligibility(
     studentDept,
     studentSection: studentSectionDisplay,
   };
+}
+
+export const ALL_YEARS_OPTION = 'All Years' as const;
+
+export type GuestValidationMode = 'OPEN_GUEST' | 'ROSTER_VALIDATED';
+export type GuestIdentityField =
+  | 'full_name'
+  | 'roll_number'
+  | 'academic_year'
+  | 'department'
+  | 'section';
+
+export const CANONICAL_GUEST_IDENTITY_FIELDS: readonly GuestIdentityField[] = [
+  'full_name',
+  'roll_number',
+  'academic_year',
+  'department',
+  'section',
+] as const;
+
+export const GUEST_IDENTITY_FIELD_OPTIONS: ReadonlyArray<{
+  key: GuestIdentityField;
+  label: string;
+  description: string;
+}> = [
+  { key: 'full_name', label: 'Full Name', description: 'Candidate display name on scorecard, report & leaderboard' },
+  { key: 'roll_number', label: 'Roll Number', description: 'Unique roll identifier used for duplicate prevention & result lookup' },
+  { key: 'academic_year', label: 'Year', description: 'Academic year of study (1st–4th Year)' },
+  { key: 'department', label: 'Department', description: 'Academic branch / department' },
+  { key: 'section', label: 'Section', description: 'Class section (A–F / Other)' },
+];
+
+export function normalizeGuestValidationMode(mode?: string | null): GuestValidationMode {
+  return String(mode || '').trim().toUpperCase() === 'ROSTER_VALIDATED'
+    ? 'ROSTER_VALIDATED'
+    : 'OPEN_GUEST';
+}
+
+export function normalizeGuestRequiredFields(
+  _fields?: readonly string[] | null,
+  _guestValidationMode: GuestValidationMode | string | null = 'OPEN_GUEST'
+): GuestIdentityField[] {
+  // Public / Guest assessments standardize on all 5 canonical candidate identity fields.
+  return [...CANONICAL_GUEST_IDENTITY_FIELDS];
+}
+
+export interface GuestEligibilityFieldSource {
+  guest_validation_mode?: GuestValidationMode | string | null;
+  guest_required_fields?: readonly string[] | null;
+  eligible_year?: string | null;
+  eligible_department?: string | null;
+  eligible_section?: string | null;
+  eligible_sections?: readonly string[] | null;
+}
+
+export function resolveEffectiveGuestFields(
+  _assessment?: GuestEligibilityFieldSource | null
+): GuestIdentityField[] {
+  return [...CANONICAL_GUEST_IDENTITY_FIELDS];
+}
+
+export interface SectionSelectionValidationResult {
+  valid: boolean;
+  error?: string;
+  normalizedSections: string[];
+  eligibleSectionLabel: string;
+}
+
+export function validateMandatorySectionSelection(
+  eligibleSections?: readonly string[] | null,
+  eligibleSection?: string | null
+): SectionSelectionValidationResult {
+  const candidates: string[] = [];
+  if (Array.isArray(eligibleSections) && eligibleSections.length > 0) {
+    candidates.push(...eligibleSections);
+  } else if (typeof eligibleSection === 'string' && eligibleSection.trim().length > 0) {
+    candidates.push(
+      ...eligibleSection
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+  }
+
+  const normalizedTokens = Array.from(
+    new Set(candidates.map((s) => normalizeSection(s)).filter(Boolean))
+  );
+
+  if (normalizedTokens.length === 0) {
+    return {
+      valid: false,
+      error: 'Section eligibility is required: choose "All Sections" or select at least one section (Section A–F).',
+      normalizedSections: [],
+      eligibleSectionLabel: '',
+    };
+  }
+
+  if (normalizedTokens.includes(ALL_SECTIONS_OPTION)) {
+    return {
+      valid: true,
+      normalizedSections: [],
+      eligibleSectionLabel: ALL_SECTIONS_OPTION,
+    };
+  }
+
+  return {
+    valid: true,
+    normalizedSections: normalizedTokens,
+    eligibleSectionLabel: normalizedTokens.join(', '),
+  };
+}
+
+export interface TargetAudienceFormat {
+  yearText: string;
+  departmentText: string;
+  sectionText: string;
+  fullLabel: string;
+}
+
+/**
+ * Provides unambiguous, standard target audience display strings across cards, headers and modals.
+ * Explicitly distinguishes "All Departments" and "All Sections" from specific selections.
+ */
+export function formatTargetAudience(assessment?: {
+  eligible_year?: string | null;
+  eligible_department?: string | null;
+  eligible_section?: string | null;
+  eligible_sections?: readonly string[] | null;
+} | null): TargetAudienceFormat {
+  const yearText = assessment?.eligible_year?.trim() || ALL_YEARS_OPTION;
+
+  const rawDept = assessment?.eligible_department?.trim();
+  const departmentText =
+    !rawDept || rawDept === ALL_DEPARTMENTS_OPTION || rawDept.toUpperCase() === 'ALL'
+      ? ALL_DEPARTMENTS_OPTION
+      : rawDept;
+
+  let sectionText = ALL_SECTIONS_OPTION;
+  if (Array.isArray(assessment?.eligible_sections) && assessment.eligible_sections.length > 0) {
+    const validSections = assessment.eligible_sections.map((s) => s.trim()).filter(Boolean);
+    if (validSections.length > 0) {
+      sectionText = validSections.join(', ');
+    }
+  } else if (assessment?.eligible_section) {
+    const rawSec = assessment.eligible_section.trim();
+    if (rawSec && rawSec !== ALL_SECTIONS_OPTION && rawSec.toUpperCase() !== 'ALL') {
+      sectionText = rawSec;
+    }
+  }
+
+  const fullLabel = `${yearText} • ${departmentText} • ${sectionText}`;
+  return { yearText, departmentText, sectionText, fullLabel };
 }
 

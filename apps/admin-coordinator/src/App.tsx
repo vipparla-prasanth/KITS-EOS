@@ -1,54 +1,61 @@
-import { useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { CoordinatorProtectedRoute } from './components/CoordinatorProtectedRoute';
 import { PaymentManagerProtectedRoute } from './components/PaymentManagerProtectedRoute';
+import { safeLazy } from './utils/safeLazy';
 import {
   initScrollRestoration,
   applyNavigationScrollPolicy,
   saveScrollPosition,
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/scrollRestoration';
 
 // Eagerly loaded critical landing page
 import { Login } from './pages/Login';
+import { AuthCallback } from './pages/AuthCallback';
 
-// Layout & Route-level code-split pages
-const AdminLayout = lazy(() => import('./components/layout/AdminLayout').then(m => ({ default: m.AdminLayout })));
-const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
-const AccessDenied = lazy(() => import('./pages/AccessDenied').then(m => ({ default: m.AccessDenied })));
-const NotFound = lazy(() => import('./pages/NotFound').then(m => ({ default: m.NotFound })));
-const EventsList = lazy(() => import('./pages/Events').then(m => ({ default: m.EventsList })));
-const CreateEvent = lazy(() => import('./pages/Events/Create').then(m => ({ default: m.CreateEvent })));
-const EventDetails = lazy(() => import('./pages/Events/Details').then(m => ({ default: m.EventDetails })));
-const EditEvent = lazy(() => import('./pages/Events/Edit').then(m => ({ default: m.EditEvent })));
-const CreateCategory = lazy(() => import('./pages/Categories/Create').then(m => ({ default: m.CreateCategory })));
-const CategoryDetails = lazy(() => import('./pages/Categories/Details').then(m => ({ default: m.CategoryDetails })));
-const EditCategory = lazy(() => import('./pages/Categories/Edit').then(m => ({ default: m.EditCategory })));
-const CreateSubEvent = lazy(() => import('./pages/SubEvents/Create').then(m => ({ default: m.CreateSubEvent })));
-const SubEventDetails = lazy(() => import('./pages/SubEvents/Details').then(m => ({ default: m.SubEventDetails })));
-const EditSubEvent = lazy(() => import('./pages/SubEvents/Edit').then(m => ({ default: m.EditSubEvent })));
-const CoordinatorsList = lazy(() => import('./pages/Coordinators').then(m => ({ default: m.CoordinatorsList })));
-const RegistrationsList = lazy(() => import('./pages/Registrations').then(m => ({ default: m.RegistrationsList })));
-const PaymentsList = lazy(() => import('./pages/Payments').then(m => ({ default: m.PaymentsList })));
-const AttendanceList = lazy(() => import('./pages/Attendance').then(m => ({ default: m.AttendanceList })));
-const ResultsList = lazy(() => import('./pages/Results').then(m => ({ default: m.ResultsList })));
-const FeedbackList = lazy(() => import('./pages/Feedback').then(m => ({ default: m.FeedbackList })));
-const ComplaintsList = lazy(() => import('./pages/Complaints').then(m => ({ default: m.ComplaintsList })));
-const StudentsList = lazy(() => import('./pages/Students').then(m => ({ default: m.StudentsList })));
-const SuspensionRequestsList = lazy(() => import('./pages/SuspensionRequests').then(m => ({ default: m.SuspensionRequestsList })));
-const NotificationsList = lazy(() => import('./pages/Notifications').then(m => ({ default: m.NotificationsList })));
-const CoordinatorPortal = lazy(() => import('./pages/Coordinator').then(m => ({ default: m.CoordinatorPortal })));
-const CoordinatorAssignmentSelect = lazy(() => import('./pages/Coordinator/CoordinatorAssignmentSelect').then(m => ({ default: m.CoordinatorAssignmentSelect })));
-const Analytics = lazy(() => import('./pages/Analytics').then(m => ({ default: m.Analytics })));
-const PrivacyManagement = lazy(() => import('./pages/Privacy').then(m => ({ default: m.PrivacyManagement })));
-const PaymentManagement = lazy(() => import('./pages/PaymentManagement').then(m => ({ default: m.PaymentManagement })));
-const ManageStalls = lazy(() => import('./pages/Stalls').then(m => ({ default: m.ManageStalls })));
-const AssessmentsList = lazy(() => import('./pages/Assessments/AssessmentsList').then(m => ({ default: m.AssessmentsList })));
-const AssessmentCreate = lazy(() => import('./pages/Assessments/AssessmentCreate').then(m => ({ default: m.AssessmentCreate })));
-const AssessmentDetails = lazy(() => import('./pages/Assessments/AssessmentDetails').then(m => ({ default: m.AssessmentDetails })));
-const AssessmentLiveHost = lazy(() => import('./pages/Assessments/AssessmentLiveHost').then(m => ({ default: m.AssessmentLiveHost })));
-const AssessmentReportPage = lazy(() => import('./pages/Assessments/AssessmentReportPage').then(m => ({ default: m.AssessmentReportPage })));
+// Layout & Route-level code-split pages wrapped with resilient safeLazy
+const AdminLayout = safeLazy(() => import('./components/layout/AdminLayout'), 'AdminLayout');
+const Dashboard = safeLazy(() => import('./pages/Dashboard'), 'Dashboard');
+const AdminAccount = safeLazy(() => import('./pages/Account'), 'AdminAccount');
+const AccessDenied = safeLazy(() => import('./pages/AccessDenied'), 'AccessDenied');
+const NotFound = safeLazy(() => import('./pages/NotFound'), 'NotFound');
+const EventsList = safeLazy(() => import('./pages/Events'), 'EventsList');
+const CreateEvent = safeLazy(() => import('./pages/Events/Create'), 'CreateEvent');
+const EventDetails = safeLazy(() => import('./pages/Events/Details'), 'EventDetails');
+const EditEvent = safeLazy(() => import('./pages/Events/Edit'), 'EditEvent');
+const CreateCategory = safeLazy(() => import('./pages/Categories/Create'), 'CreateCategory');
+const CategoryDetails = safeLazy(() => import('./pages/Categories/Details'), 'CategoryDetails');
+const EditCategory = safeLazy(() => import('./pages/Categories/Edit'), 'EditCategory');
+const CreateSubEvent = safeLazy(() => import('./pages/SubEvents/Create'), 'CreateSubEvent');
+const SubEventDetails = safeLazy(() => import('./pages/SubEvents/Details'), 'SubEventDetails');
+const EditSubEvent = safeLazy(() => import('./pages/SubEvents/Edit'), 'EditSubEvent');
+const CoordinatorsList = safeLazy(() => import('./pages/Coordinators'), 'CoordinatorsList');
+const RegistrationsList = safeLazy(() => import('./pages/Registrations'), 'RegistrationsList');
+const PaymentsList = safeLazy(() => import('./pages/Payments'), 'PaymentsList');
+const AttendanceList = safeLazy(() => import('./pages/Attendance'), 'AttendanceList');
+const ResultsList = safeLazy(() => import('./pages/Results'), 'ResultsList');
+const FeedbackList = safeLazy(() => import('./pages/Feedback'), 'FeedbackList');
+const ComplaintsList = safeLazy(() => import('./pages/Complaints'), 'ComplaintsList');
+const StudentsList = safeLazy(() => import('./pages/Students'), 'StudentsList');
+const SuspensionRequestsList = safeLazy(() => import('./pages/SuspensionRequests'), 'SuspensionRequestsList');
+const NotificationsList = safeLazy(() => import('./pages/Notifications'), 'NotificationsList');
+const CoordinatorPortal = safeLazy(() => import('./pages/Coordinator'), 'CoordinatorPortal');
+const CoordinatorAssignmentSelect = safeLazy(() => import('./pages/Coordinator/CoordinatorAssignmentSelect'), 'CoordinatorAssignmentSelect');
+const CoordinatorAssessmentDashboard = safeLazy(() => import('./pages/Coordinator/CoordinatorAssessmentDashboard'), 'CoordinatorAssessmentDashboard');
+const Analytics = safeLazy(() => import('./pages/Analytics'), 'Analytics');
+const PrivacyManagement = safeLazy(() => import('./pages/Privacy'), 'PrivacyManagement');
+const PaymentManagement = safeLazy(() => import('./pages/PaymentManagement'), 'PaymentManagement');
+const ManageStalls = safeLazy(() => import('./pages/Stalls'), 'ManageStalls');
+const AssessmentsList = safeLazy(() => import('./pages/Assessments/AssessmentsList'), 'AssessmentsList');
+const AssessmentCreate = safeLazy(() => import('./pages/Assessments/AssessmentCreate'), 'AssessmentCreate');
+const AssessmentDetails = safeLazy(() => import('./pages/Assessments/AssessmentDetails'), 'AssessmentDetails');
+const AssessmentLiveHost = safeLazy(() => import('./pages/Assessments/AssessmentLiveHost'), 'AssessmentLiveHost');
+const AssessmentReportPage = safeLazy(() => import('./pages/Assessments/AssessmentReportPage'), 'AssessmentReportPage');
+const AdminGalleryDashboard = safeLazy(() => import('./pages/Gallery/AdminGalleryDashboard'), 'AdminGalleryDashboard');
+const AdminGalleryCreate = safeLazy(() => import('./pages/Gallery/AdminGalleryCreate'), 'AdminGalleryCreate');
+const AdminGalleryDetails = safeLazy(() => import('./pages/Gallery/AdminGalleryDetails'), 'AdminGalleryDetails');
 
 function PageLoadingFallback({ message = 'Loading institutional portal...' }: { message?: string }) {
   return (
@@ -101,6 +108,16 @@ function ScrollManager() {
   return null;
 }
 
+function CoordinatorAssessmentRedirect() {
+  const { assessmentId } = useParams<{ assessmentId?: string }>();
+  return <Navigate to={assessmentId ? `/coordinator/assessments/${assessmentId}` : '/coordinator/assessments'} replace />;
+}
+
+function GalleryAdminRedirect() {
+  const { galleryId } = useParams<{ galleryId?: string }>();
+  return <Navigate to={galleryId ? `/admin/gallery/${galleryId}` : '/admin/gallery'} replace />;
+}
+
 function App() {
   return (
     <AuthProvider>
@@ -110,19 +127,33 @@ function App() {
           <Routes>
             <Route path="/" element={<Login />} />
             <Route path="/adminlogin" element={<Login />} />
+            <Route path="/auth/callback" element={<AuthCallback />} />
             <Route path="/access-denied" element={<AccessDenied />} />
             <Route path="/coordinator" element={<CoordinatorProtectedRoute />}>
               <Route index element={<CoordinatorPortal />} />
               <Route path="select" element={<CoordinatorAssignmentSelect />} />
-              <Route path="assessment-host" element={<AssessmentLiveHost />} />
-              <Route path="assessment-host/:assessmentId" element={<AssessmentLiveHost />} />
+              <Route path="dashboard" element={<CoordinatorAssessmentDashboard initialTab="DASHBOARD" />} />
+              <Route path="assessments" element={<CoordinatorAssessmentDashboard initialTab="MY_ASSESSMENTS" />} />
+              <Route path="assessments/:assessmentId" element={<CoordinatorAssessmentDashboard initialTab="LIVE_CONSOLE" />} />
               <Route path="assessment-report/:assessmentId" element={<AssessmentReportPage />} />
+
+              {/* Canonical Route Consolidations & Safe Redirects (Phase 8) */}
+              <Route path="dashboard/:assessmentId" element={<CoordinatorAssessmentRedirect />} />
+              <Route path="assessment-host" element={<Navigate to="/coordinator/assessments" replace />} />
+              <Route path="assessment-host/:assessmentId" element={<CoordinatorAssessmentRedirect />} />
+              <Route path="attempts" element={<CoordinatorAssessmentDashboard initialTab="PARTICIPANTS" />} />
+              <Route path="results" element={<CoordinatorAssessmentDashboard initialTab="RESULTS" />} />
             </Route>
             <Route path="/payment-management" element={<PaymentManagerProtectedRoute />}>
               <Route index element={<PaymentManagement />} />
             </Route>
             <Route path="/analytics" element={<Navigate to="/admin/analytics" replace />} />
             <Route path="/manage-stalls" element={<Navigate to="/admin/stalls" replace />} />
+            <Route path="/manage-gallery" element={<Navigate to="/admin/gallery" replace />} />
+            <Route path="/gallery" element={<Navigate to="/admin/gallery" replace />} />
+            <Route path="/gallery/:galleryId" element={<GalleryAdminRedirect />} />
+            <Route path="/account" element={<Navigate to="/admin/account" replace />} />
+            <Route path="/profile" element={<Navigate to="/admin/account" replace />} />
 
             {/* Protected Routes (ADMIN only) wrapped in Admin Shell */}
             <Route path="/admin" element={<ProtectedRoute />}>
@@ -135,6 +166,9 @@ function App() {
                 <Route path="assessments/:assessmentId/host" element={<AssessmentLiveHost />} />
                 <Route path="assessments/:assessmentId/report" element={<AssessmentReportPage />} />
                 <Route path="events" element={<EventsList />} />
+                <Route path="gallery" element={<AdminGalleryDashboard />} />
+                <Route path="gallery/new" element={<AdminGalleryCreate />} />
+                <Route path="gallery/:galleryId" element={<AdminGalleryDetails />} />
                 <Route path="stalls" element={<ManageStalls />} />
                 <Route path="events/new" element={<CreateEvent />} />
                 <Route path="events/:eventId" element={<EventDetails />} />
@@ -153,6 +187,8 @@ function App() {
                 <Route path="suspension-requests" element={<SuspensionRequestsList />} />
                 <Route path="notifications" element={<NotificationsList />} />
                 <Route path="privacy" element={<PrivacyManagement />} />
+                <Route path="account" element={<AdminAccount />} />
+                <Route path="profile" element={<Navigate to="/admin/account" replace />} />
                 <Route path="audit-logs" element={<Navigate to="/admin" replace />} />
                 
                 {/* Category Routes */}

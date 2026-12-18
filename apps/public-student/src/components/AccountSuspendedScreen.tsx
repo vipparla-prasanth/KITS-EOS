@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime12h } from '@kits-eos/shared';
+import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import {
   ShieldAlert,
   AlertCircle,

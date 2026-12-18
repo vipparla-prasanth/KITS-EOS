@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { formatRelativeTime } from '@kits-eos/shared/src/utils/date';
+import { formatRelativeTime, formatDateTime12h } from '@kits-eos/shared/src/utils/date';
 import { useAuth } from '../context/AuthContext';
 import { LoadingState } from '../components/ui/LoadingState';
 import { ErrorState } from '../components/ui/ErrorState';
@@ -364,7 +364,7 @@ export function StudentNotifications() {
 
                       <div className="flex items-center gap-1.5 text-[10px] text-gray-400 font-mono">
                         <Clock className="h-3 w-3" />
-                        <span>{new Date(n.created_at).toLocaleString()}</span>
+                        <span>{formatDateTime12h(n.created_at)}</span>
                       </div>
                     </div>
                   </div>

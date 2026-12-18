@@ -91,11 +91,7 @@ export async function fetchStudentDashboardData(userId: string): Promise<Dashboa
         .select('id')
         .eq('user_id', userId)
         .eq('status', 'OPEN'),
-      supabase
-        .from('notifications')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('is_read', false)
+      supabase.rpc('get_portal_unread_count', { p_token: null })
     ]);
 
     let regs: any[] = [];
@@ -136,11 +132,11 @@ export async function fetchStudentDashboardData(userId: string): Promise<Dashboa
         }
       }
 
-      const lockedSubEventIds = regs
+      const publishedSubEventIds = regs
         .map((r: any) => (Array.isArray(r.sub_events) ? r.sub_events[0] : r.sub_events))
-        .filter((sub: any) => sub?.results_published || sub?.results_locked)
+        .filter((sub: any) => sub?.results_published === true)
         .map((sub: any) => sub?.id);
-      resCount = lockedSubEventIds.length;
+      resCount = publishedSubEventIds.length;
     }
 
     let openComplaints = 0;
@@ -149,8 +145,8 @@ export async function fetchStudentDashboardData(userId: string): Promise<Dashboa
     }
 
     let unreadNotifs = 0;
-    if (notifResult.status === 'fulfilled' && !notifResult.value.error) {
-      unreadNotifs = notifResult.value.count || 0;
+    if (notifResult.status === 'fulfilled' && !notifResult.value.error && typeof notifResult.value.data === 'number') {
+      unreadNotifs = notifResult.value.data;
     }
 
     const data: DashboardData = {

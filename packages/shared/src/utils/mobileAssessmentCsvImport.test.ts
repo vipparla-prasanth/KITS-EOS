@@ -412,7 +412,7 @@ describe('P0 Mobile Assessment CSV Import Regression Suite', () => {
 
       expect(parsed.isValid).toBe(true);
       expect(parsed.errors.length).toBe(0);
-      expect(parsed.validQuestions.length).toBe(4);
+      expect(parsed.validQuestions.length).toBe(6);
     });
 
     it('roundtrips exported assessment questions back into valid parsed questions', () => {

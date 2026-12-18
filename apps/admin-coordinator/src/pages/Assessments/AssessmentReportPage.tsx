@@ -23,7 +23,7 @@ export function AssessmentReportPage() {
 
   const handleBack = () => {
     if (isCoordinator) {
-      navigate(`/coordinator/assessment-host/${assessmentId}`);
+      navigate(`/coordinator/assessments/${assessmentId}`);
     } else {
       navigate(`/admin/assessments/${assessmentId}`);
     }

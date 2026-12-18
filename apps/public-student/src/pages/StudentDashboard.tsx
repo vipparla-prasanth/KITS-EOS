@@ -78,13 +78,19 @@ export function StudentDashboard() {
   }, [user]);
 
   useEffect(() => {
-    if (!cached) {
-      fetchDashboardData(true);
-    }
-  }, [fetchDashboardData, cached]);
+    fetchDashboardData(!cached);
+  }, [fetchDashboardData]);
+
+  const activeRegistrations = useMemo(() => {
+    return registrations.filter((r) => r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT');
+  }, [registrations]);
 
   const confirmedRegistrations = useMemo(() => {
     return registrations.filter((r) => r.status === 'CONFIRMED');
+  }, [registrations]);
+
+  const pendingPaymentCount = useMemo(() => {
+    return registrations.filter((r) => r.status === 'PENDING_PAYMENT').length;
   }, [registrations]);
 
   if (isLoading) {
@@ -120,7 +126,7 @@ export function StudentDashboard() {
       </div>
     );
   }
-  if (error) return <ErrorState message={error} onRetry={fetchDashboardData} />;
+  if (error) return <ErrorState message={error} onRetry={() => fetchDashboardData(true)} />;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 font-sans page-enter">
@@ -293,20 +299,68 @@ export function StudentDashboard() {
         </Link>
       </div>
 
+      {/* Contextual Next Steps (Only shown when actionable items exist) */}
+      {(pendingPaymentCount > 0 || unreadNotificationsCount > 0 || (resultsCount > 0 && certificatesCount === 0)) && (
+        <div className="bg-blue-50/70 border border-blue-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="text-[10px] font-black uppercase tracking-widest text-kits-blue block">
+              Next Steps
+            </span>
+            <p className="text-xs text-gray-700 font-medium leading-relaxed">
+              {pendingPaymentCount > 0 && (
+                <span>You have {pendingPaymentCount} registration{pendingPaymentCount > 1 ? 's' : ''} awaiting payment verification. </span>
+              )}
+              {resultsCount > 0 && certificatesCount === 0 && (
+                <span>Results are published — complete event feedback to unlock your certificate. </span>
+              )}
+              {unreadNotificationsCount > 0 && (
+                <span>You have {unreadNotificationsCount} unread notification{unreadNotificationsCount > 1 ? 's' : ''}.</span>
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {pendingPaymentCount > 0 && (
+              <Link
+                to="/my-registrations"
+                className="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 transition"
+              >
+                Check Payment Status
+              </Link>
+            )}
+            {resultsCount > 0 && certificatesCount === 0 && (
+              <Link
+                to="/feedback"
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition"
+              >
+                Complete Feedback
+              </Link>
+            )}
+            {unreadNotificationsCount > 0 && (
+              <Link
+                to="/notifications"
+                className="px-3 py-1.5 rounded-xl bg-kits-blue text-white text-[11px] font-bold hover:bg-blue-800 transition"
+              >
+                View Notifications
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Content Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Registered Sub-events */}
         <div className="lg:col-span-2 space-y-5">
           <div className="flex items-center justify-between pt-1">
             <h2 className="text-xs font-black uppercase tracking-wider text-gray-900">
-              Active Registered Events ({confirmedRegistrations.length})
+              My Registered Events ({activeRegistrations.length})
             </h2>
             <Link to="/my-registrations" className="text-xs font-bold text-kits-blue hover:underline">
               View All Passes →
             </Link>
           </div>
 
-          {confirmedRegistrations.length === 0 ? (
+          {activeRegistrations.length === 0 ? (
             <div className="bg-white p-8 rounded-3xl border border-gray-200 text-center space-y-3 shadow-2xs">
               <ClipboardList className="h-8 w-8 text-gray-300 mx-auto" />
               <h3 className="text-xs font-bold text-gray-900">No Active Registrations</h3>
@@ -323,11 +377,12 @@ export function StudentDashboard() {
             </div>
           ) : (
             <div className="space-y-3">
-              {confirmedRegistrations.slice(0, 3).map((reg) => {
+              {activeRegistrations.slice(0, 4).map((reg) => {
                 const sub = reg.sub_events;
                 const team = reg.teams?.[0] || reg.teams;
                 const leaderMember = team?.team_members?.find((m: any) => m.is_leader) || team?.team_members?.[0];
                 const eventName = sub?.events?.name || sub?.categories?.events?.name || 'Flagship Event';
+                const isPendingPayment = reg.status === 'PENDING_PAYMENT';
 
                 return (
                   <div
@@ -335,12 +390,16 @@ export function StudentDashboard() {
                     className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-2xs hover:border-kits-blue/40 hover:shadow-md card-hover-interactive transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                   >
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded-md bg-blue-50 text-kits-blue text-[10px] font-black uppercase tracking-wider border border-blue-100">
                           {eventName}
                         </span>
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase tracking-wider border border-emerald-100">
-                          CONFIRMED
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                          isPendingPayment
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-100'
+                        }`}>
+                          {isPendingPayment ? 'PAYMENT PENDING' : reg.status}
                         </span>
                       </div>
 

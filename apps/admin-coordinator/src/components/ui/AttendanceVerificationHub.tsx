@@ -96,11 +96,13 @@ export function AttendanceVerificationHub({ subEventId, subEventName, coordinato
 
     const isTeam = previewData.team && (previewData.team.is_team || previewData.registration?.participation_type === 'TEAM');
     if (isTeam && Array.isArray(previewData.team.members)) {
-      // By default, select all pending members who haven't attended yet
-      const pendingIds = previewData.team.members
-        .filter((m: any) => !m.is_attended)
+      const scannedId = previewData.participant?.id;
+      const allowBulkCheckin = Boolean(previewData.team?.allow_team_bulk_checkin);
+      // Select only the scanned member by default unless the sub-event explicitly allows bulk team check-in
+      const defaultSelectedIds = previewData.team.members
+        .filter((m: any) => !m.is_attended && (allowBulkCheckin || m.id === scannedId))
         .map((m: any) => m.id);
-      setSelectedMemberIds(new Set(pendingIds));
+      setSelectedMemberIds(new Set(defaultSelectedIds));
     } else {
       setSelectedMemberIds(new Set());
     }
@@ -1333,11 +1335,21 @@ export function AttendanceVerificationHub({ subEventId, subEventName, coordinato
                                   <div className="font-mono text-[11px] font-bold text-gray-600 mt-0.5">
                                     Roll No: {m.snapshot_roll_number}
                                   </div>
-                                  {(m.snapshot_department || m.snapshot_college) && (
+                                  {(m.snapshot_department || m.snapshot_college || m.snapshot_section) && (
                                     <div className="text-[10px] text-gray-500 truncate mt-0.5">
-                                      {[m.snapshot_college, m.snapshot_department, m.snapshot_year ? `Year ${m.snapshot_year}` : null]
+                                      {[
+                                        m.snapshot_college,
+                                        m.snapshot_department,
+                                        m.snapshot_year ? `Year ${m.snapshot_year}` : null,
+                                        m.snapshot_section ? `Sec ${m.snapshot_section}` : null,
+                                      ]
                                         .filter(Boolean)
                                         .join(' • ')}
+                                    </div>
+                                  )}
+                                  {(m.snapshot_email || m.snapshot_phone) && (
+                                    <div className="text-[10px] text-gray-400 font-mono truncate">
+                                      {[m.snapshot_email, m.snapshot_phone].filter(Boolean).join(' • ')}
                                     </div>
                                   )}
                                 </div>

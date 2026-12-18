@@ -1,6 +1,6 @@
 {
   "name": "kits-eos-v3",
-  "version": "3.0.0",
+  "version": "5.8.0",
   "private": true,
   "description": "KITS-EOS v3 Platform",
   "workspaces": [

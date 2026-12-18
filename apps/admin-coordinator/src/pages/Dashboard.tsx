@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { LoadingState } from '../components/ui/LoadingState';
 import { ErrorState } from '../components/ui/ErrorState';
+import { DashboardSkeleton } from '../components/dashboard/DashboardSkeleton';
 import { Link } from 'react-router-dom';
 import { 
   ClipboardList, 
@@ -83,7 +83,10 @@ export function Dashboard() {
   const [selectedPayStatus, setSelectedPayStatus] = useState<string>('ALL');
   const [selectedAttendStatus, setSelectedAttendStatus] = useState<string>('ALL');
 
+  // Progressive Loading State Architecture
   const [isLoading, setIsLoading] = useState(true);
+  const [isFilterDataLoading, setIsFilterDataLoading] = useState(false);
+  const [hasStartedScopedLoad, setHasStartedScopedLoad] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Authoritative Admin Display Name (Google metadata / profile / fallback ADMIN)
@@ -95,125 +98,203 @@ export function Dashboard() {
     return 'ADMIN';
   }, [user]);
 
+  // STAGE 1: Critical Path (Canonical RPC metrics & Events list)
+  // Blocks only the initial skeleton -> UI transition (< 150-200ms)
   useEffect(() => {
-    async function loadDashboardData() {
+    let isMounted = true;
+
+    async function loadCriticalDashboard() {
       try {
         setIsLoading(true);
         setError(null);
 
-        // Fetch canonical RPC metrics & hierarchy data in parallel
-        const [rpcRes, evRes, catRes, subRes, regsRes, attendRes] = await Promise.all([
+        const [rpcRes, evRes] = await Promise.all([
           supabase.rpc('admin_get_dashboard_metrics'),
-          supabase.from('events').select('id, name').neq('status', 'PERMANENTLY_DELETED').order('name'),
-          supabase.from('categories').select('id, name, event_id').neq('status', 'PERMANENTLY_DELETED').order('name'),
-          supabase.from('sub_events').select('id, name, category_id, event_id, is_free').neq('status', 'PERMANENTLY_DELETED').order('name'),
-          supabase.from('registrations').select(`
-            id,
-            sub_event_id,
-            status,
-            sub_events (
-              id,
-              event_id,
-              category_id,
-              is_free,
-              categories (
-                id,
-                event_id
-              )
-            ),
-            payments (
-              id,
-              amount,
-              status
-            ),
-            teams (
-              id,
-              team_members (
-                id
-              )
-            )
-          `),
-          supabase.from('attendance_records').select('sub_event_id, scanned_member_id')
+          supabase.from('events').select('id, name').neq('status', 'PERMANENTLY_DELETED').order('name')
         ]);
 
         if (rpcRes.error) throw rpcRes.error;
 
-        if (rpcRes.data) {
-          setMetrics({
-            totalEvents: rpcRes.data.totalEvents || 0,
-            totalCategories: rpcRes.data.totalCategories || 0,
-            totalSubEvents: rpcRes.data.totalSubEvents || 0,
-            totalCoordinators: rpcRes.data.totalCoordinators ?? 0,
-            totalRegistrations: rpcRes.data.totalRegistrations || 0,
-            confirmedRegistrations: rpcRes.data.confirmedRegistrations || 0,
-            totalRevenue: Number(rpcRes.data.totalRevenue) || 0,
-            totalAttendance: rpcRes.data.totalAttendance || 0,
-            totalCertificates: rpcRes.data.totalCertificates || 0,
-            totalFeedback: rpcRes.data.totalFeedback || 0,
-            openComplaints: rpcRes.data.openComplaints || 0,
-          });
+        if (isMounted) {
+          if (rpcRes.data) {
+            setMetrics({
+              totalEvents: rpcRes.data.totalEvents || 0,
+              totalCategories: rpcRes.data.totalCategories || 0,
+              totalSubEvents: rpcRes.data.totalSubEvents || 0,
+              totalCoordinators: rpcRes.data.totalCoordinators ?? 0,
+              totalRegistrations: rpcRes.data.totalRegistrations || 0,
+              confirmedRegistrations: rpcRes.data.confirmedRegistrations || 0,
+              individualRegistrations: rpcRes.data.individualRegistrations ?? 0,
+              teamRegistrations: rpcRes.data.teamRegistrations ?? 0,
+              individualParticipants: rpcRes.data.individualParticipants ?? 0,
+              teamParticipants: rpcRes.data.teamParticipants ?? 0,
+              totalParticipants: rpcRes.data.totalParticipants ?? 0,
+              totalRevenue: Number(rpcRes.data.totalRevenue) || 0,
+              totalAttendance: rpcRes.data.totalAttendance || 0,
+              totalCertificates: rpcRes.data.totalCertificates || 0,
+              totalFeedback: rpcRes.data.totalFeedback || 0,
+              openComplaints: rpcRes.data.openComplaints || 0,
+            });
 
-          if (rpcRes.data.recentLogs) {
-            setRecentLogs(rpcRes.data.recentLogs as AuditLog[]);
+            if (rpcRes.data.recentLogs) {
+              setRecentLogs(rpcRes.data.recentLogs as AuditLog[]);
+            }
           }
+
+          if (evRes.data) {
+            setEvents(evRes.data as EventItem[]);
+          }
+
+          // Unblock primary dashboard render immediately!
+          setIsLoading(false);
         }
-
-        const eventsData = (evRes.data as EventItem[]) || [];
-        const catsData = (catRes.data as CategoryItem[]) || [];
-        const subData = (subRes.data as SubEventItem[]) || [];
-
-        setEvents(eventsData);
-        setCategories(catsData);
-        setSubEvents(subData);
-
-        // Build attendance set for quick lookup
-        const attendSet = new Set<string>();
-        (attendRes.data || []).forEach((a: any) => {
-          if (a.sub_event_id && a.scanned_member_id) {
-            attendSet.add(`${a.sub_event_id}_${a.scanned_member_id}`);
-          }
-        });
-
-        // Normalize registrations for scoping
-        const normalizedRegs: DashboardRegRecord[] = (regsRes.data || []).map((r: any) => {
-          const sub = Array.isArray(r.sub_events) ? r.sub_events[0] : r.sub_events;
-          const cat = Array.isArray(sub?.categories) ? sub?.categories[0] : sub?.categories;
-          const evId = sub?.event_id || cat?.event_id || null;
-          const catId = sub?.category_id || null;
-
-          const payList = Array.isArray(r.payments) ? r.payments : (r.payments ? [r.payments] : []);
-          const successPay = payList.find((p: any) => p.status === 'SUCCESS');
-          const pendingPay = payList.find((p: any) => p.status === 'PENDING');
-          const primaryPay = successPay || pendingPay || payList[0];
-
-          const team = Array.isArray(r.teams) ? r.teams[0] : r.teams;
-          const members = team?.team_members || [];
-          const hasAttended = members.some((m: any) => attendSet.has(`${r.sub_event_id}_${m.id}`));
-
-          return {
-            id: r.id,
-            sub_event_id: r.sub_event_id,
-            status: r.status,
-            payment_status: primaryPay?.status || null,
-            payment_amount: primaryPay?.amount ? Number(primaryPay.amount) : null,
-            has_attended: hasAttended,
-            event_id: evId,
-            category_id: catId
-          };
-        });
-
-        setRegistrations(normalizedRegs);
-
       } catch (err: any) {
         console.error('Failed to load admin dashboard:', err);
-        setError(err.message || 'Failed to load metrics.');
-      } finally {
-        setIsLoading(false);
+        if (isMounted) {
+          setError(err.message || 'Failed to load metrics.');
+          setIsLoading(false);
+        }
       }
     }
 
-    loadDashboardData();
+    loadCriticalDashboard();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
+
+  // STAGE 2: Filter Hierarchy (Categories & Sub-Events) in background
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadFilterHierarchy() {
+      try {
+        const [catRes, subRes] = await Promise.all([
+          supabase.from('categories').select('id, name, event_id').neq('status', 'PERMANENTLY_DELETED').order('name'),
+          supabase.from('sub_events').select('id, name, category_id, event_id, is_free').neq('status', 'PERMANENTLY_DELETED').order('name')
+        ]);
+
+        if (isMounted) {
+          if (catRes.data) setCategories(catRes.data as CategoryItem[]);
+          if (subRes.data) setSubEvents(subRes.data as SubEventItem[]);
+        }
+      } catch (err) {
+        console.warn('Background load of filter categories/sub-events notice:', err);
+      }
+    }
+
+    loadFilterHierarchy();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // STAGE 3: Scoped Registration & Attendance Data (Deferred in background)
+  useEffect(() => {
+    if (!isLoading && !hasStartedScopedLoad) {
+      setHasStartedScopedLoad(true);
+      let isMounted = true;
+
+      async function loadScopedData() {
+        try {
+          setIsFilterDataLoading(true);
+
+          // Highly optimized query:
+          // 1. Registrations: select only required fields (avoiding deep join on sub_events and categories)
+          // 2. Attendance records: select only team_id & sub_event_id (avoiding team_members join)
+          const [regsRes, attendRes] = await Promise.all([
+            supabase.from('registrations').select(`
+              id,
+              sub_event_id,
+              status,
+              payments (
+                amount,
+                status
+              ),
+              teams (
+                id
+              )
+            `),
+            supabase.from('attendance_records').select('team_id, sub_event_id')
+          ]);
+
+          if (isMounted && regsRes.data) {
+            // Build attendance set by team_id
+            const attendSet = new Set<string>();
+            (attendRes.data || []).forEach((a: any) => {
+              if (a.team_id) {
+                attendSet.add(a.team_id);
+              }
+            });
+
+            // Fast Map lookup for sub_event -> event_id & category_id
+            const subMap = new Map<string, { event_id: string | null; category_id: string | null }>();
+            subEvents.forEach((s) => {
+              subMap.set(s.id, {
+                event_id: s.event_id || null,
+                category_id: s.category_id || null,
+              });
+            });
+
+            const catMap = new Map<string, string>();
+            categories.forEach((c) => {
+              catMap.set(c.id, c.event_id);
+            });
+
+            const normalizedRegs: DashboardRegRecord[] = (regsRes.data || []).map((r: any) => {
+              const subInfo = subMap.get(r.sub_event_id);
+              const catId = subInfo?.category_id || null;
+              const evId = subInfo?.event_id || (catId ? catMap.get(catId) || null : null);
+
+              const payList = Array.isArray(r.payments) ? r.payments : (r.payments ? [r.payments] : []);
+              const successPay = payList.find((p: any) => p.status === 'SUCCESS');
+              const pendingPay = payList.find((p: any) => p.status === 'PENDING');
+              const primaryPay = successPay || pendingPay || payList[0];
+
+              const team = Array.isArray(r.teams) ? r.teams[0] : r.teams;
+              const hasAttended = team?.id ? attendSet.has(team.id) : false;
+
+              return {
+                id: r.id,
+                sub_event_id: r.sub_event_id,
+                status: r.status,
+                payment_status: primaryPay?.status || null,
+                payment_amount: primaryPay?.amount ? Number(primaryPay.amount) : null,
+                has_attended: hasAttended,
+                event_id: evId,
+                category_id: catId
+              };
+            });
+
+            setRegistrations(normalizedRegs);
+          }
+        } catch (err) {
+          console.warn('Background load of scoped registration data notice:', err);
+        } finally {
+          if (isMounted) {
+            setIsFilterDataLoading(false);
+          }
+        }
+      }
+
+      // Schedule asynchronously so critical dashboard render remains silky smooth
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        const handle = (window as any).requestIdleCallback(() => {
+          loadScopedData();
+        }, { timeout: 1500 });
+        return () => {
+          if ('cancelIdleCallback' in window) {
+            (window as any).cancelIdleCallback(handle);
+          }
+        };
+      } else {
+        const timer = setTimeout(loadScopedData, 150);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [isLoading, hasStartedScopedLoad, subEvents, categories]);
 
   // Cascading Categories based on selected Event
   const availableCategories = useMemo(() => {
@@ -251,15 +332,15 @@ export function Dashboard() {
 
   // Scoped Metrics Calculation (Part C3)
   const scopedMetrics = useMemo(() => {
-    // If default Overall and no registrations loaded yet, fallback to canonical RPC metrics
-    if (!hasActiveFilters && registrations.length === 0) {
+    // If default Overall view, always return authoritative canonical RPC metrics instantly
+    if (!hasActiveFilters) {
       return {
         totalRegistrations: metrics.totalRegistrations,
         confirmedRegistrations: metrics.confirmedRegistrations,
         totalRevenue: metrics.totalRevenue,
         pendingRevenue: 0,
         totalAttendance: metrics.totalAttendance,
-        scopedSubEventsCount: metrics.totalSubEvents,
+        scopedSubEventsCount: metrics.totalEvents,
       };
     }
 
@@ -309,7 +390,7 @@ export function Dashboard() {
   }, [hasActiveFilters, registrations, selectedEventId, selectedCategoryId, selectedSubEventId, selectedPayStatus, selectedAttendStatus, metrics, availableSubEvents]);
 
   if (isLoading) {
-    return <LoadingState message="Loading administrative dashboard metrics..." />;
+    return <DashboardSkeleton />;
   }
 
   if (error) {
@@ -504,10 +585,21 @@ export function Dashboard() {
               </div>
             </div>
             <div className="mt-4">
-              <h3 className="text-3xl font-black text-gray-900">{scopedMetrics.totalRegistrations}</h3>
+              <h3 className="text-3xl font-black text-gray-900">
+                {hasActiveFilters && isFilterDataLoading ? (
+                  <span className="inline-block w-16 h-8 bg-gray-200 animate-pulse rounded" />
+                ) : (
+                  scopedMetrics.totalRegistrations
+                )}
+              </h3>
               <p className="text-[11px] text-emerald-600 font-bold mt-1">
                 {scopedMetrics.confirmedRegistrations} Confirmed Participations
               </p>
+              {!hasActiveFilters && (metrics.totalParticipants ?? 0) > 0 && (
+                <p className="text-[11px] text-kits-blue font-extrabold mt-0.5">
+                  {metrics.totalParticipants} Total Participants ({metrics.individualRegistrations ?? 0} Solo • {metrics.teamRegistrations ?? 0} Team Regs)
+                </p>
+              )}
             </div>
             <Link to="/admin/registrations" className="mt-4 inline-flex items-center text-xs font-bold text-kits-blue hover:underline group">
               <span>View Registrations</span>
@@ -526,7 +618,13 @@ export function Dashboard() {
               </div>
             </div>
             <div className="mt-4">
-              <h3 className="text-3xl font-black text-gray-900">₹{scopedMetrics.totalRevenue.toLocaleString('en-IN')}</h3>
+              <h3 className="text-3xl font-black text-gray-900">
+                {hasActiveFilters && isFilterDataLoading ? (
+                  <span className="inline-block w-24 h-8 bg-gray-200 animate-pulse rounded" />
+                ) : (
+                  `₹${scopedMetrics.totalRevenue.toLocaleString('en-IN')}`
+                )}
+              </h3>
               <p className="text-[11px] text-gray-500 mt-1 font-medium flex items-center gap-1">
                 <TrendingUp className="h-3 w-3 text-emerald-600" />
                 {scopedMetrics.pendingRevenue > 0 ? (
@@ -553,7 +651,13 @@ export function Dashboard() {
               </div>
             </div>
             <div className="mt-4">
-              <h3 className="text-3xl font-black text-gray-900">{scopedMetrics.totalAttendance}</h3>
+              <h3 className="text-3xl font-black text-gray-900">
+                {hasActiveFilters && isFilterDataLoading ? (
+                  <span className="inline-block w-16 h-8 bg-gray-200 animate-pulse rounded" />
+                ) : (
+                  scopedMetrics.totalAttendance
+                )}
+              </h3>
               <p className="text-[11px] text-gray-500 mt-1 font-medium">
                 Verified Check-ins
               </p>
@@ -576,7 +680,11 @@ export function Dashboard() {
             </div>
             <div className="mt-4">
               <h3 className="text-3xl font-black text-gray-900">
-                {hasActiveFilters ? scopedMetrics.scopedSubEventsCount : metrics.totalEvents}
+                {hasActiveFilters && isFilterDataLoading ? (
+                  <span className="inline-block w-12 h-8 bg-gray-200 animate-pulse rounded" />
+                ) : (
+                  hasActiveFilters ? scopedMetrics.scopedSubEventsCount : metrics.totalEvents
+                )}
               </h3>
               <p className="text-[11px] text-gray-500 mt-1 font-medium">
                 {hasActiveFilters ? `${scopedMetrics.scopedSubEventsCount} Sub-events available` : `${metrics.totalCategories} Categories • ${metrics.totalSubEvents} Sub-events`}
@@ -715,19 +823,19 @@ export function Dashboard() {
             ) : (
               <div className="divide-y divide-gray-100">
                 {recentLogs.map((log) => (
-                  <div key={log.id} className="py-3 flex items-start justify-between gap-4">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
+                  <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-1 sm:gap-4">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-gray-900">{log.action}</span>
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">
                           {log.entity_type}
                         </span>
                       </div>
-                      <p className="text-[11px] text-gray-500 font-mono">
+                      <p className="text-[11px] text-gray-500 font-mono truncate">
                         Ref: {log.entity_id.substring(0, 18)}...
                       </p>
                     </div>
-                    <span className="text-[11px] text-gray-400 shrink-0">
+                    <span className="text-[11px] text-gray-400 shrink-0 self-start sm:self-auto">
                       {new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • {new Date(log.created_at).toLocaleDateString()}
                     </span>
                   </div>

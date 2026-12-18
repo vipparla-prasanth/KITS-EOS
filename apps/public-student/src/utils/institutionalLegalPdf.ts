@@ -104,7 +104,7 @@ export async function generateLegalDocumentPdf(config: LegalDocConfig): Promise<
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(100, 110, 120);
-  pdf.text('Accredited Institutional Operational Framework • Academic Year 2025–2026', headerTextX, currentY + 14.5);
+  pdf.text('Accredited Institutional Operational Framework • Academic Year 2026 - 2027', headerTextX, currentY + 14.5);
 
   currentY += 22;
 
@@ -149,7 +149,7 @@ export async function generateLegalDocumentPdf(config: LegalDocConfig): Promise<
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7);
   const noticeLines = pdf.splitTextToSize(
-    'This document reflects current technical and operational implementations of the KITS-AKSHAR-EOS platform for the 2025–2026 academic year. Formal institutional legal approval remains subject to authorized college authorities.',
+    'This document reflects current technical and operational implementations of the KITS-AKSHAR-EOS platform for the 2026 - 2027 academic year. Formal institutional legal approval remains subject to authorized college authorities.',
     contentWidth - 6
   );
   pdf.text(noticeLines, leftMargin + 3, currentY + 8);
@@ -281,7 +281,7 @@ export async function generateLegalDocumentPdf(config: LegalDocConfig): Promise<
     pdf.setFontSize(7);
     pdf.setTextColor(100, 116, 139);
     pdf.text(
-      'KITS-AKSHAR-EOS v3.0 • Institutional Data Governance & Legal Regulations',
+      'KITS-AKSHAR-EOS v4.0 • Institutional Data Governance & Legal Regulations',
       leftMargin,
       pageHeight - 9
     );
@@ -296,106 +296,98 @@ export async function generateLegalDocumentPdf(config: LegalDocConfig): Promise<
 }
 
 /**
- * Downloads the official KITS-AKSHAR-EOS Privacy Notice & Cookie Policy PDF
+ * Downloads the official KITS-AKSHAR-EOS Privacy Policy & Transparency Notice PDF (Version 4.0)
  */
 export async function downloadPrivacyPolicyPdf(): Promise<void> {
   const config: LegalDocConfig = {
-    docTitle: 'KITS-AKSHAR-EOS Privacy Notice & Cookie Policy',
-    subtitle: 'Institutional Privacy, Data Minimization & Cookie Governance',
-    version: '2.0',
-    effectiveDate: 'September 2025 (Academic Year 2025–2026)',
-    filename: 'KITS_Akshar_EOS_Privacy_Policy_2025-2026.pdf',
+    docTitle: 'KITS-AKSHAR-EOS Institutional Privacy Policy',
+    subtitle: 'Data Governance, Student Rights & Cloud Storage Architecture (Version 4.0)',
+    version: '4.0',
+    effectiveDate: 'November 2026 (Version 4.0 Release — Academic Year 2026–2027)',
+    filename: 'KITS_Akshar_EOS_Privacy_Policy_v4.0.pdf',
     sections: [
       {
-        title: 'Governance Framework & Purpose',
+        title: 'Institutional Governance Framework & Scope',
         paragraphs: [
-          'This Privacy Notice and Cookie Policy governs the processing of personal information within the KITS-EOS (Event Operations System) platform, operated by KITS Akshar Institute of Technology, Guntur. KITS-EOS is purpose-built to administer collegiate fests, technical symposia, competition registrations, contactless venue check-ins, assessment examinations, result publication, and verified digital credentialing.',
-          'Our data practices are guided by principles of purpose limitation, data minimization, transparency, and storage security aligned with the Digital Personal Data Protection (DPDP) framework. We collect and process only the minimal personal information strictly necessary for the legitimate administration of campus events.',
+          'This Privacy Policy governs the processing of personal data within KITS-EOS, operated by KITS Akshar Institute of Technology (Autonomous), run by Krishnasai Educational Society (Reg. No: 487/2007), Guntur, Andhra Pradesh. KITS-EOS administers campus event registrations, contactless QR check-ins, computer-based assessments, result declarations, and verified digital credentials.',
+          'Our data practices are governed in substantive alignment with India\'s Digital Personal Data Protection Act, 2023 (DPDPA 2023) and statutory university regulations. We collect and process only the minimal personal information strictly necessary for legitimate collegiate administration.',
         ],
         callout: {
-          title: 'Institutional Privacy Commitment',
-          content: 'Personal data submitted to KITS-EOS is processed exclusively for institutional event operations, student credentialing, and academic reporting. KITS-EOS does not sell, rent, lease, or monetize student data, and does not share personal data with third-party advertisers or commercial marketing networks.',
-          type: 'info',
+          title: 'Institutional Governance & Approval Notice',
+          content: 'Prepared for the Version 4.0 release in substantive alignment with actual KITS-EOS platform operations. Subject to formal review and adoption by the authorized institutional legal representative of KITS Akshar Institute of Technology.',
+          type: 'notice',
         },
       },
       {
         title: 'Categories of Personal Data We Process',
         paragraphs: [
-          'KITS-EOS collects and maintains only the specific data categories required to deliver campus event operations and verify credentials:',
+          'KITS-EOS collects and maintains specific data categories required to deliver campus operations and verify academic credentials:',
         ],
         subsections: [
           {
             title: 'A. Student Profile & Academic Identity',
-            content: 'Full Legal Name, Official College Roll Number, Academic Department, Year of Study (Years 1–4), College / Host Institution Name, registered Email Address, active 10-digit Indian Mobile Number, and authentication identifiers.',
+            content: 'Full Legal Name, Official College Roll Number, Academic Department, Section, Year of Study (Years 1–4), College / Host Institution Name, registered Email Address, 10-digit Indian Mobile Number, and authentication identifiers.',
           },
           {
             title: 'B. Event Registrations & Team Rosters',
-            content: 'Records of registered events, categories, and sub-events; participation format (Solo or Team); Team Name; Team Leader identity; teammate rosters (names, roll numbers, departments, years, colleges, and contact numbers); and registration timestamps.',
+            content: 'Records of registered events, sub-events, participation format (Solo or Team), Team Name, Team Leader identity, and teammate rosters (names, roll numbers, departments, years, colleges, and contact numbers).',
           },
           {
-            title: 'C. Payment Records (UPI & Cash-on-Desk)',
-            content: 'Applicable registration fee amount, selected payment mode (UPI or Cash-on-Desk), transaction reference UTR number, uploaded payment proof screenshot, payment status (PENDING, COMPLETED), and coordinator verification timestamp. KITS-EOS does not collect or store credit/debit card numbers, CVVs, or UPI PINs.',
+            title: 'C. Payment Proof Records (UPI & Cash-on-Desk)',
+            content: 'Applicable fee amount, selected payment mode (UPI or Cash-on-Desk), transaction reference UTR number, uploaded payment proof screenshot, payment status, and coordinator verification timestamp. KITS-EOS does not collect or store credit/debit card numbers, CVVs, or bank netbanking passwords.',
           },
           {
-            title: 'D. Attendance & Physical Venue Check-In Data',
-            content: 'Registration ID, participant identities, dynamic QR pass tokens, standardized 10-digit manual tokens, physical venue check-in timestamps, and coordinator attendance verification marks. Processed strictly to prevent duplicate entries and establish certificate eligibility.',
+            title: 'D. Attendance & Physical Venue Check-In Telemetry',
+            content: 'Dynamic QR pass tokens, physical venue check-in timestamps, and coordinator attendance verification marks. Processed strictly to prevent proxy entries and establish certificate eligibility.',
           },
           {
-            title: 'E. Assessment Participation & Question Review Data',
-            content: 'Examination start and submission timestamps, answered question responses, auto-scored marks, browser violation alerts (e.g., tab switches or proctoring strikes), and post-closing solutions review status. Answer keys and explanations remain confidential until assessment closing time.',
+            title: 'E. Assessment Telemetry, Question Responses & Scoring',
+            content: 'Examination start and submission timestamps, answered question responses, auto-scored marks, speed bonus calculations, browser violation alerts (tab switches, window blur events), and post-closing solutions review status. Answer keys and explanations remain confidential under Row-Level Security during active test windows.',
           },
           {
             title: 'F. Digital Certificates & Public Credential Records',
-            content: 'System-generated Participation and Merit (1st, 2nd, 3rd Place) certificates containing recipient name, roll number, department, academic year, college, event name, competition track, unique Certificate ID (e.g., KITS-EOS-CERT-XXXXXXXXXX), issue date, and institutional signatory names.',
+            content: 'System-generated Participation and Merit certificates containing recipient name, roll number, department, academic year, college, event name, unique Certificate ID (verify_code), issue date, and institutional signatory names.',
           },
           {
-            title: 'G. Participant-Uploaded Documents',
-            content: 'Competition project submissions, presentation slide decks (PPT/PDF), source code archives (ZIP), and payment proof image screenshots uploaded directly by students into institutional cloud storage.',
+            title: 'G. Feedback & In-App Grievance Information',
+            content: 'Qualitative star ratings, written event feedback, categorized grievance tickets, and administrator resolution audit records.',
           },
         ],
       },
       {
-        title: 'Lawful Basis & Institutional Purpose of Processing',
+        title: 'Role-Based Access Control (RBAC) & Security Architecture',
         paragraphs: [
-          'Under applicable data governance principles, personal data within KITS-EOS is processed under lawful bases:',
-          '1. Legitimate Institutional Interest: Delivering educational competitions, managing campus events, verifying student eligibility, recording event attendance, and preserving institutional academic records.',
-          '2. Consent of the Data Principal: Explicit consent provided by students upon account registration and voluntary participation in specific events or assessments.',
-          '3. Academic Credential Verification: Generating tamper-evident certificates with verifiable credential codes for career, resume, and higher-education verification.',
+          'Access to personal data is strictly segregated via PostgreSQL Row-Level Security (RLS) policies and Role-Based Access Control:',
+          '• Students: View-only access to own profile, registrations, attendance records, certificates, and assessment performance reports.',
+          '• Coordinators: Restricted to registered participants in assigned events for check-ins, score entry, and paper evaluation.',
+          '• System Administrators: Full institutional oversight, privacy request resolution, overall result publishing, and security audit log inspection.',
+          '• Technical Service Providers: Cloud infrastructure hosting (Supabase) under strict data protection agreements. KITS-EOS strictly does not sell, rent, lease, or monetize student data.',
         ],
       },
       {
-        title: 'Data Sharing & Third-Party Architecture',
+        title: 'Data Retention, Archival & Account Deactivation Governance',
         paragraphs: [
-          'Personal data is never distributed to third-party commercial vendors. Technical data hosting is restricted to:',
-          '• Database and Storage Infrastructure: Supabase backend hosting with Row Level Security (RLS) policies enforcing role-based isolation between students, coordinators, and administrators.',
-          '• Web Hosting & Content Delivery: Firebase Hosting providing fast, SSL-encrypted global distribution of web applications and static assets.',
-          '• Public Credential Verification: Public certificate verification endpoints display only non-sensitive certificate details (recipient name, event title, college, issue date) to confirm authentic issuance.',
+          'KITS-EOS clearly distinguishes between operational states, archival requirements, and permanent deletion:',
+          '• Voluntary Account Deactivation: Students may deactivate their accounts from their profile. Deactivated accounts enter a 15-day recovery grace period. If unrecovered after 15 days, non-accredited personal data is queued for permanent deletion.',
+          '• Institutional Accreditation Retention: Official winner rosters, attendance logs, and verified certificate records are retained as part of the permanent institutional archive required for NAAC, NBA, and statutory accreditation inspections.',
+          '• Retention Schedule Notice: Specific multi-year retention schedules beyond statutory academic requirements are subject to institutional review and approval by campus leadership.',
         ],
       },
       {
-        title: 'Security Measures & Storage Integrity',
+        title: 'Account Replacement and Identity Continuity',
         paragraphs: [
-          'KITS-EOS implements defense-in-depth security practices:',
-          '• End-to-End Transport Security: All client-server traffic is strictly encrypted using modern Transport Layer Security (TLS/HTTPS).',
-          '• Row Level Security (RLS): Database-level policies ensure students can only view or modify their own authorized records, while coordinators access only their assigned events.',
-          '• Role-Based Access Control (RBAC): Strict segregation among Students, Event Coordinators, Assessment Coordinators, Payment Managers, and System Administrators.',
-          '• Audit Logs: Administrative actions, result declarations, and certificate issuances are immutably logged with timestamps.',
+          'The in-app Account Email Replacement workflow preserves privacy and data continuity:',
+          'By executing email swaps in an atomic server-side transaction without external email verification links, student data remains within the institutional boundary. The student\'s permanent ID (user_id), roll number, competition history, and attendance records remain uninterrupted.',
         ],
       },
       {
-        title: 'Cookie & Local Storage Governance',
+        title: 'Student Data Rights & Grievance Redressal',
         paragraphs: [
-          'KITS-EOS uses minimal cookies and browser storage solely for operational security and user preferences:',
-          '• Strictly Necessary Tokens: Authentication session tokens in local storage, coordinator session markers in session storage, CSRF protection, and static asset caching via the KITS-EOS Service Worker.',
-          '• Functional Preferences: Optional local form auto-save drafts (useFormDraft) and client UI view states. Disabling functional preferences halts optional local drafts without affecting active login sessions.',
-          '• Operational Diagnostics: Consent-governed client-side error and responsiveness diagnostics. KITS-EOS employs zero advertising pixels, commercial trackers, or marketing scripts.',
-        ],
-      },
-      {
-        title: 'Student Data Rights & Privacy Contacts',
-        paragraphs: [
-          'Students have the right to review their stored profile, verify event registration histories, view attendance marks, and access issued certificates at any time through the Student Portal.',
-          'For data privacy inquiries, corrections, or grievance submissions, contact the KITS-EOS Data Governance Desk at KITS Akshar Institute of Technology, Guntur. Inquiries will be reviewed by the institutional coordinator committee.',
+          'In alignment with Section 11, 12, and 13 of the Digital Personal Data Protection Act, 2023, students enjoy recognized data rights:',
+          '• Right to Access: View personal profiles, participation history, attendance marks, and certificates at any time.',
+          '• Right to Data Portability: Download a verified JSON export of personal data from the Student Profile.',
+          '• Right to Correction: Submit data correction requests through the In-App Privacy Request Desk.',
+          '• Right to Grievance Redressal: Inquiries are submitted via the portal to the KITS-EOS Data Governance Desk at KITS Akshar Institute of Technology, Guntur.',
         ],
       },
     ],
@@ -405,27 +397,32 @@ export async function downloadPrivacyPolicyPdf(): Promise<void> {
 }
 
 /**
- * Downloads the official KITS-AKSHAR-EOS Terms & Conditions of Service PDF
+ * Downloads the official KITS-AKSHAR-EOS Terms & Conditions of Service PDF (Version 4.0)
  */
 export async function downloadTermsAndConditionsPdf(): Promise<void> {
   const config: LegalDocConfig = {
     docTitle: 'KITS-AKSHAR-EOS Terms & Conditions of Service',
-    subtitle: 'Institutional Regulations, Competition Rules & Acceptable Use Policy',
-    version: '2.0',
-    effectiveDate: 'September 2025 (Academic Year 2025–2026)',
-    filename: 'KITS_Akshar_EOS_Terms_and_Conditions_2025-2026.pdf',
+    subtitle: 'Institutional Regulations, Assessment Integrity & Acceptable Use Policy (Version 4.0)',
+    version: '4.0',
+    effectiveDate: 'November 2026 (Version 4.0 Release — Academic Year 2026–2027)',
+    filename: 'KITS_Akshar_EOS_Terms_and_Conditions_v4.0.pdf',
     sections: [
       {
-        title: 'Acceptance of Institutional Terms',
+        title: 'Acceptance of Institutional Terms & Scope',
         paragraphs: [
-          'By accessing, registering an account on, or participating in activities hosted on KITS-EOS (Event Operations System), you acknowledge that you have read, understood, and agreed to be bound by these Terms & Conditions, the KITS-EOS Privacy Notice & Cookie Policy, and all specific operational guidelines published for individual campus events, technical symposia, and academic competitions.',
+          'By accessing, registering an account on, or participating in activities hosted on KITS-EOS (Event Operations System), you acknowledge that you have read, understood, and agreed to be bound by these Terms & Conditions, the KITS-EOS Privacy Policy (Version 4.0), and all specific operational guidelines published for individual campus events, technical symposia, and academic competitions.',
           'If you do not agree to these terms, you must refrain from registering for events or utilizing the KITS-EOS platform. In the event of an operational conflict between departmental competition instructions and these institutional terms, official institutional regulations prevail.',
         ],
+        callout: {
+          title: 'Institutional Governance & Approval Notice',
+          content: 'Prepared for the Version 4.0 release in substantive alignment with actual KITS-EOS platform operations. Subject to formal review and adoption by the authorized institutional legal representative of KITS Akshar Institute of Technology.',
+          type: 'notice',
+        },
       },
       {
         title: 'Student Eligibility & Account Authenticity',
         paragraphs: [
-          'Students registering on KITS-EOS must provide true, complete, and verifiable academic information, including Full Legal Name, Official College Roll Number, Academic Department, Year of Study (Years 1–4), College / Host Institution Name, and an active Indian Mobile Number.',
+          'Students registering on KITS-EOS must provide true, complete, and verifiable academic information, including Full Legal Name, Official College Roll Number, Academic Department, Section, Year of Study (Years 1–4), College / Host Institution Name, and an active Indian Mobile Number.',
         ],
         callout: {
           title: 'Strict Prohibition on Impersonation & Duplicate Accounts',
@@ -434,66 +431,53 @@ export async function downloadTermsAndConditionsPdf(): Promise<void> {
         },
       },
       {
-        title: 'Account Credentials & Security',
+        title: 'Account Credentials, Security & 15-Minute Session Expiry',
         paragraphs: [
           'Students are responsible for maintaining the confidentiality of their portal login credentials and for all activities conducted under their account. Sharing passwords, transferring account credentials, or allowing unauthorized third parties to register on your behalf is strictly prohibited.',
-          'Self-service password recovery is available via the Student Login page. Never share one-time reset links or account recovery tokens with any person.',
+          'To protect student sessions against unattended campus terminal hijacking, KITS-EOS implements an active 15-minute sliding session inactivity lifecycle. When inactivity is detected, an on-screen warning countdown is triggered, followed by automatic session expiration and local storage cleansing.',
         ],
       },
       {
-        title: 'Event Registration & Team Participation Rules',
+        title: 'Account Replacement and Email Changes (In-App Workflow)',
         paragraphs: [
-          'Registration for events constitutes a firm commitment to participate. The following guidelines govern all competitions:',
-          '• Solo Registrations: Individual registrations are strictly non-transferable to other students.',
-          '• Team Registrations: Team leaders are responsible for entering accurate roll numbers and contact details for all team members. All team members must be enrolled students in good standing.',
-          '• Multiple Event Clashes: Students are responsible for verifying schedule compatibility when registering for multiple competitions occurring simultaneously.',
+          'KITS-EOS provides a controlled, secure in-app email replacement workflow: students submit a request with reason and terms agreement; administrators review and approve/reject; students confirm inside the portal by re-entering the approved address; no external links or OTPs are required; the permanent student ID, roll number, and academic records remain untouched; students can switch back to their previous email at any time; all operations are logged in audit history.',
+        ],
+      },
+      {
+        title: 'Event Registration, Quotas & Team Rules',
+        paragraphs: [
+          'Registration for events constitutes a firm commitment to participate. Individual registrations are strictly non-transferable. Team leaders assume responsibility for entering accurate roll numbers for all team members. All team members must be enrolled students in good standing.',
         ],
       },
       {
         title: 'Fee Payments, Verification & Refund Policy',
         paragraphs: [
-          'For events requiring registration fees:',
-          '• Payment Options: Students may submit payment via UPI reference (UTR entry + screenshot upload) or in person via Cash-on-Desk at designated registration counters.',
-          '• Verification Requirement: Registrations remain in PENDING status until an authorized event coordinator verifies transaction authenticity.',
-          '• Non-Refundable Nature: Event registration fees collected for fests, symposia, and competitions are strictly non-refundable once approved, as funds are committed to event logistics and participant kits.',
+          'For paid events: payments are accepted via UPI reference (UTR entry + screenshot proof upload) or Cash-on-Desk at designated counters. Uploading forged or reused transaction proofs constitutes criminal fraud resulting in disqualification and disciplinary action. Event registration fees are strictly non-refundable once approved.',
         ],
       },
       {
         title: 'QR Pass & Physical Venue Attendance Rules',
         paragraphs: [
-          '• Dynamic Attendance Pass: Each registration generates an attendance pass with a secure QR code and a 10-digit manual entry token.',
-          '• Venue Verification: Students must present their digital QR pass and physical college ID card at event registration desks. Duplicate scans or forged tokens are blocked by the system.',
-          '• Certificate Eligibility: Only participants who have completed physical attendance verification with an authorized coordinator are eligible for Participation and Merit certificates.',
+          'Each registration generates an encrypted digital QR pass. Students must present their QR pass and physical college ID card at venue entrance desks. Attendance stamps recorded by coordinators are an absolute prerequisite for digital certificate generation.',
         ],
       },
       {
-        title: 'Assessment Platform Rules & Proctoring Standards',
+        title: 'Assessments, Examination Cockpit & Speed Bonus Scoring',
         paragraphs: [
-          'For technical assessments, quizzes, and online examinations administered through KITS-EOS:',
-          '• Single Authorized Attempt: Candidates receive exactly one attempt per assessment unless an administrator explicitly resets the attempt due to verified technical interruption.',
-          '• Proctoring & Focus Monitoring: Fullscreen enforcement and tab-switch monitoring are active during exams. Exceeding proctoring strike thresholds triggers automatic test termination.',
-          '• Answer Key & Explanation Confidentiality: Authoritative answer keys and question explanations remain strictly confidential during active testing and are released only after the configured assessment closing time.',
+          'Examinations administered through the KITS-EOS Assessment Cockpit are governed by strict honor codes: candidates must work independently without unauthorized tabs or external aids. Fullscreen and window focus monitoring are active. Scoring is calculated server-side based on question weights, negative marking deductions (where active), and mathematical speed bonuses.',
         ],
       },
       {
-        title: 'Intellectual Property & Document Submissions',
+        title: 'Certificates, Public Verification & Disciplinary Sanctions',
         paragraphs: [
-          'Participants retain intellectual property rights to original project submissions, code repositories, presentation slides, and technical writeups uploaded to KITS-EOS.',
-          'By uploading materials, participants grant KITS Akshar Institute of Technology a non-exclusive, royalty-free license to review, evaluate, score, and archive submissions for academic evaluation and exhibition purposes.',
+          'Certificates of Participation and Merit are issued with unique verification codes and can be publicly verified at /verify/:code. The institution reserves the right to cancel or revoke any certificate obtained through academic dishonesty.',
+          'Disciplinary violations result in forfeiture of fees, test disqualification, certificate revocation, platform suspension, and reporting to the College Academic Disciplinary Council.',
         ],
       },
       {
-        title: 'Disciplinary Violations & Sanctions',
+        title: 'Governing Law, Dispute Resolution & Institutional Contact',
         paragraphs: [
-          'The following actions constitute severe institutional violations: attempt manipulation, cheating or external assistance during assessments, submitting fraudulent payment screenshots, abusing system APIs, or harassing coordinators.',
-          'Sanctions include immediate forfeiture of entry fees, nullification of test scores, revocation of certificates, platform ban, and reporting to the College Academic Disciplinary Council.',
-        ],
-      },
-      {
-        title: 'Limitation of Liability & Institutional Disclaimers',
-        paragraphs: [
-          'KITS-EOS is provided on an institutional "as is" and "as available" basis. While college administrators strive for 99.9% uptime during fests, the institution is not liable for external network outages, third-party UPI bank delays, or personal device malfunctions.',
-          'All competition podium standings, prize declarations, and certificate issuances finalized by faculty coordinators and department heads are authoritative and final.',
+          'These Terms are governed by the laws of India and applicable Andhra Pradesh educational regulations. Disputes are submitted first to the internal Grievance Redressal Committee of KITS Akshar Institute of Technology, Guntur. Official communications are conducted via the KITS-EOS In-App Grievance Ticket System.',
         ],
       },
     ],

@@ -1,11 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import {
   ACADEMIC_YEARS,
+  ASSESSMENT_DEPARTMENTS,
+  ASSESSMENT_DEPARTMENT_CANONICAL_MAP,
+  DEPARTMENTS,
   ALL_DEPARTMENTS_OPTION,
   ALL_SECTIONS_OPTION,
   VALID_SECTION_LETTERS,
   VALID_SECTION_NAMES,
   getSectionsForDepartment,
+  isAllowedAssessmentDepartment,
+  mapAssessmentDepartmentToCanonical,
+  matchesCohortDepartment,
+  matchesCohortYear,
+  matchesCohortSection,
+  toAssessmentDepartmentLabel,
   normalizeAcademicYear,
   normalizeDepartment,
   normalizeSection,
@@ -15,6 +24,7 @@ import {
   formatSectionDisplay,
   formatDepartmentDisplay,
   checkAssessmentEligibility,
+  formatTargetAudience,
 } from './academic';
 import type { Assessment, StudentProfile } from '../types/models';
 
@@ -400,6 +410,102 @@ describe('Authoritative Student Assessment Eligibility Evaluation', () => {
       };
       const evalQuantum = checkAssessmentEligibility(customDeptStudent, assessmentForQuantum);
       expect(evalQuantum.eligible).toBe(true);
+    });
+  });
+
+  describe('formatTargetAudience Helper', () => {
+    it('formats default All Years, All Departments, All Sections when omitted', () => {
+      const formatted = formatTargetAudience(null);
+      expect(formatted.yearText).toBe('All Years');
+      expect(formatted.departmentText).toBe('All Departments');
+      expect(formatted.sectionText).toBe('All Sections');
+      expect(formatted.fullLabel).toBe('All Years • All Departments • All Sections');
+    });
+
+    it('formats specific year, specific department, and specific sections array', () => {
+      const formatted = formatTargetAudience({
+        eligible_year: '3rd Year',
+        eligible_department: 'Computer Science and Engineering',
+        eligible_sections: ['Section A', 'Section B'],
+      });
+      expect(formatted.yearText).toBe('3rd Year');
+      expect(formatted.departmentText).toBe('Computer Science and Engineering');
+      expect(formatted.sectionText).toBe('Section A, Section B');
+      expect(formatted.fullLabel).toBe('3rd Year • Computer Science and Engineering • Section A, Section B');
+    });
+
+    it('handles ALL sentinels correctly', () => {
+      const formatted = formatTargetAudience({
+        eligible_year: '2nd Year',
+        eligible_department: 'ALL',
+        eligible_section: 'ALL',
+      });
+      expect(formatted.yearText).toBe('2nd Year');
+      expect(formatted.departmentText).toBe('All Departments');
+      expect(formatted.sectionText).toBe('All Sections');
+      expect(formatted.fullLabel).toBe('2nd Year • All Departments • All Sections');
+    });
+  });
+
+  describe('EVALIX Assessment Department Restrictions & Cohort Filter Matching', () => {
+    it('restricts ASSESSMENT_DEPARTMENTS strictly to the 5 required branches without mutating Event Management DEPARTMENTS', () => {
+      expect(ASSESSMENT_DEPARTMENTS).toEqual([
+        'Information Technology',
+        'Data Science',
+        'Artificial Intelligence and Machine Learning',
+        'Electronics and Communication Engineering',
+        'Computer Science Engineering',
+      ]);
+      // General Event Management list retains full campus departments
+      expect(DEPARTMENTS).toContain('Mechanical Engineering');
+      expect(DEPARTMENTS).toContain('Civil Engineering');
+      expect(DEPARTMENTS.length).toBeGreaterThan(5);
+    });
+
+    it('maps displayed assessment department labels to canonical DB values and rejects unsupported values', () => {
+      expect(mapAssessmentDepartmentToCanonical('Information Technology')).toBe('Information Technology');
+      expect(mapAssessmentDepartmentToCanonical('Data Science')).toBe('Data Science');
+      expect(mapAssessmentDepartmentToCanonical('Artificial Intelligence and Machine Learning')).toBe(
+        'Artificial Intelligence & Machine Learning'
+      );
+      expect(mapAssessmentDepartmentToCanonical('Electronics and Communication Engineering')).toBe(
+        'Electronics and Communication Engineering'
+      );
+      expect(mapAssessmentDepartmentToCanonical('Computer Science Engineering')).toBe(
+        'Computer Science and Engineering'
+      );
+      expect(ASSESSMENT_DEPARTMENT_CANONICAL_MAP['Computer Science Engineering']).toBe(
+        'Computer Science and Engineering'
+      );
+
+      // Reverse & alias resolution
+      expect(toAssessmentDepartmentLabel('CSE')).toBe('Computer Science Engineering');
+      expect(toAssessmentDepartmentLabel('COMPUTER SCIENCE AND ENGINEERING')).toBe(
+        'Computer Science Engineering'
+      );
+      expect(toAssessmentDepartmentLabel('AIML')).toBe('Artificial Intelligence and Machine Learning');
+      expect(toAssessmentDepartmentLabel('DATA_SCIENCE')).toBe('Data Science');
+
+      // Non-assessment departments rejected
+      expect(isAllowedAssessmentDepartment('Mechanical Engineering')).toBe(false);
+      expect(isAllowedAssessmentDepartment('Civil Engineering')).toBe(false);
+      expect(isAllowedAssessmentDepartment('Artificial Intelligence and Data Science')).toBe(false);
+      expect(mapAssessmentDepartmentToCanonical('Mechanical Engineering')).toBeNull();
+    });
+
+    it('matches cohort departments, years, and sections consistently across legacy formats', () => {
+      expect(matchesCohortDepartment('COMPUTER SCIENCE AND ENGINEERING', 'Computer Science Engineering')).toBe(true);
+      expect(matchesCohortDepartment('CSE', 'Computer Science Engineering')).toBe(true);
+      expect(matchesCohortDepartment('Artificial Intelligence & Machine Learning', 'Artificial Intelligence and Machine Learning')).toBe(true);
+      expect(matchesCohortDepartment('Mechanical Engineering', 'Computer Science Engineering')).toBe(false);
+
+      expect(matchesCohortYear('2', '2nd Year')).toBe(true);
+      expect(matchesCohortYear(2, '2nd Year')).toBe(true);
+      expect(matchesCohortYear('3', '2nd Year')).toBe(false);
+
+      expect(matchesCohortSection('B', 'Section B')).toBe(true);
+      expect(matchesCohortSection('Section A, Section B', 'Section B')).toBe(true);
+      expect(matchesCohortSection('A', 'Section B')).toBe(false);
     });
   });
 });

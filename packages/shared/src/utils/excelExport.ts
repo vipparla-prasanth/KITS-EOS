@@ -97,6 +97,7 @@ export const REGISTRATION_ROSTER_HEADERS = [
   'Roll Number',
   'Department',
   'Year of Study',
+  'Section',
   'College / Institution',
   'Registration Date & Time',
   'Email',
@@ -114,6 +115,46 @@ export const REGISTRATION_ROSTER_HEADERS = [
   'Attendance Date/Time',
   'Verification Method',
   'Manual Token',
+  'Registration ID',
+];
+
+/**
+ * Export A: Team Registration Summary Headers (1 row per registration / team)
+ */
+export const TEAM_REGISTRATION_SUMMARY_HEADERS = [
+  'S.No',
+  'Main Event',
+  'Sub-event',
+  'Team Name',
+  'Team Leader',
+  'Leader Roll Number',
+  'Total Team Members',
+  'Registration Status',
+  'Payment Status',
+  'Registration Date & Time',
+  'Registration ID',
+];
+
+/**
+ * Export B: Complete Team Member Details Headers (1 row per participant — individual or team member)
+ */
+export const COMPLETE_TEAM_MEMBER_HEADERS = [
+  'S.No',
+  'Main Event',
+  'Sub-event',
+  'Team Name',
+  'Is Team Leader',
+  'Full Name',
+  'Roll Number',
+  'Department',
+  'Year',
+  'Section',
+  'Email Address',
+  'Mobile Number',
+  'College / Institution',
+  'Attendance Status',
+  'Registration Status',
+  'Payment Status',
   'Registration ID',
 ];
 

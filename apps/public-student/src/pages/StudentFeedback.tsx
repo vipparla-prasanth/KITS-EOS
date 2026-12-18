@@ -17,7 +17,8 @@ import {
   GraduationCap,
   Building2,
   X,
-  Award
+  Award,
+  AlertCircle
 } from 'lucide-react';
 
 interface RegistrationFeedbackItem {
@@ -57,6 +58,7 @@ export function StudentFeedback() {
   const [activeRegId, setActiveRegId] = useState<string | null>(null);
   const [ratings, setRatings] = useState<Record<string, number>>({ r1: 5, r2: 5, r3: 5, r4: 5, r5: 5 });
   const [comments, setComments] = useState('');
+  const [commentError, setCommentError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -156,9 +158,16 @@ export function StudentFeedback() {
     e.preventDefault();
     if (!user || !reg) return;
 
+    const trimmedComments = comments.trim();
+    if (!trimmedComments) {
+      setCommentError('Written feedback is required. Please provide your review before submitting.');
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       setError(null);
+      setCommentError(null);
 
       const { data, error: rpcErr } = await supabase.rpc('submit_event_feedback_and_unlock_certificate', {
         p_registration_id: reg.registrationId,
@@ -167,7 +176,7 @@ export function StudentFeedback() {
         p_rating_3: ratings.r3,
         p_rating_4: ratings.r4,
         p_rating_5: ratings.r5,
-        p_comments: comments.trim() || null,
+        p_comments: trimmedComments,
       });
 
       if (rpcErr || (data && !data.success)) {
@@ -178,6 +187,7 @@ export function StudentFeedback() {
       setSuccessMessage(data.message || `Thank you! Your feedback for "${reg.subEventName}" has been submitted.`);
       setActiveRegId(null);
       setComments('');
+      setCommentError(null);
       await fetchRegistrationsAndFeedback();
     } catch (err: any) {
       console.error('Feedback submit error:', err);
@@ -415,23 +425,44 @@ export function StudentFeedback() {
 
                   {/* Comments Field */}
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Qualitative Remarks & Suggestions (Optional)
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-gray-700">
+                        Qualitative Remarks & Suggestions <span className="text-kits-red font-black">* (Required)</span>
+                      </label>
+                      <span className="text-[10px] text-gray-400 font-medium">Minimum 5 characters</span>
+                    </div>
                     <textarea
                       rows={3}
                       value={comments}
-                      onChange={(e) => setComments(e.target.value)}
-                      placeholder="Share what went well or what could be improved..."
-                      className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-900 focus:bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                      onChange={(e) => {
+                        setComments(e.target.value);
+                        if (commentError && e.target.value.trim().length > 0) {
+                          setCommentError(null);
+                        }
+                      }}
+                      placeholder="Share what went well or what could be improved (required)..."
+                      className={`w-full px-3.5 py-2.5 rounded-xl text-xs text-gray-900 transition ${
+                        commentError
+                          ? 'bg-red-50/30 border border-red-400 focus:bg-white focus:ring-1 focus:ring-red-500 focus:border-red-500'
+                          : 'bg-gray-50 border border-gray-200 focus:bg-white focus:ring-1 focus:ring-kits-blue focus:border-kits-blue'
+                      }`}
                     />
+                    {commentError && (
+                      <p className="mt-1 text-[11px] text-red-600 font-bold flex items-center gap-1 animate-fade-in">
+                        <AlertCircle className="h-3 w-3 shrink-0" />
+                        <span>{commentError}</span>
+                      </p>
+                    )}
                   </div>
 
                   {/* Form Actions */}
                   <div className="flex items-center justify-end gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => setActiveRegId(null)}
+                      onClick={() => {
+                        setActiveRegId(null);
+                        setCommentError(null);
+                      }}
                       className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 transition cursor-pointer"
                     >
                       Cancel

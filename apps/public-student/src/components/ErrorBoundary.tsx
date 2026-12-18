@@ -1,4 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import {
+  attemptChunkErrorRecovery,
+  forceCleanReload,
+  isChunkLoadError,
+} from '../utils/chunkRecovery';
 
 interface Props {
   children: ReactNode;
@@ -11,8 +16,9 @@ interface State {
 }
 
 /**
- * Institutional React ErrorBoundary to prevent blank screens on unhandled runtime or selector errors.
- * Renders a high-contrast recovery UI with zero window.location.reload() calls.
+ * Institutional React ErrorBoundary to prevent blank screens on unhandled runtime or chunk errors.
+ * Triggers at most one controlled cache-clearing reload for stale chunks, and renders a clear
+ * manual recovery UI if recovery fails.
  */
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
@@ -27,38 +33,16 @@ export class ErrorBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('KITS-EOS Student Portal ErrorBoundary caught unhandled error:', error, errorInfo);
 
-    // Auto-recover once from stale dynamic chunk imports following new deployments
-    const isChunkError = Boolean(
-      error?.message && (
-        error.message.includes('Failed to fetch dynamically imported module') ||
-        error.message.includes('error loading dynamically imported module') ||
-        error.message.includes('Importing a module script failed')
-      )
-    );
-
-    if (isChunkError && typeof window !== 'undefined') {
-      const key = 'kits_student_chunk_error_ts';
-      const lastAttempt = Number(sessionStorage.getItem(key) || '0');
-      const now = Date.now();
-      if (now - lastAttempt > 8000) {
-        sessionStorage.setItem(key, String(now));
-        window.location.reload();
-      }
+    if (isChunkLoadError(error) && typeof window !== 'undefined') {
+      void attemptChunkErrorRecovery('ErrorBoundary', error);
     }
   }
 
   private handleReset = () => {
     this.setState({ hasError: false, error: null });
     if (typeof window !== 'undefined') {
-      const isChunkError = Boolean(
-        this.state.error?.message && (
-          this.state.error.message.includes('Failed to fetch dynamically imported module') ||
-          this.state.error.message.includes('error loading dynamically imported module') ||
-          this.state.error.message.includes('Importing a module script failed')
-        )
-      );
-      if (isChunkError) {
-        window.location.reload();
+      if (isChunkLoadError(this.state.error)) {
+        void forceCleanReload();
       } else {
         window.location.assign('/');
       }
@@ -67,17 +51,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      if (this.props.fallback) {
+      if (this.props.fallback !== undefined) {
         return this.props.fallback;
       }
 
-      const isChunkError = Boolean(
-        this.state.error?.message && (
-          this.state.error.message.includes('Failed to fetch dynamically imported module') ||
-          this.state.error.message.includes('error loading dynamically imported module') ||
-          this.state.error.message.includes('Importing a module script failed')
-        )
-      );
+      const isChunkOrLazyError = isChunkLoadError(this.state.error);
 
       return (
         <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center px-4 py-12">
@@ -88,11 +66,11 @@ export class ErrorBoundary extends Component<Props, State> {
               </svg>
             </div>
             <h1 className="text-xl font-black text-gray-900 mb-2">
-              {isChunkError ? 'Application Update Available' : 'Student Portal Display Error'}
+              {isChunkOrLazyError ? 'Application Update Required' : 'Student Portal Display Error'}
             </h1>
             <p className="text-xs text-gray-600 mb-4 leading-relaxed">
-              {isChunkError
-                ? 'A new version of KITS-EOS has been published. Please reload to load the latest institutional version.'
+              {isChunkOrLazyError
+                ? 'A newer version of KITS-EOS is available or an asset failed to load after refreshing. Clear the cached portal assets to reload cleanly.'
                 : 'The application encountered an unexpected display or navigation issue.'}
             </p>
             {this.state.error && (
@@ -101,10 +79,11 @@ export class ErrorBoundary extends Component<Props, State> {
               </div>
             )}
             <button
+              type="button"
               onClick={this.handleReset}
               className="w-full inline-flex justify-center items-center px-4 py-2.5 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-xl transition shadow-sm cursor-pointer"
             >
-              {isChunkError ? 'Reload & Update Portal' : 'Return to Student Portal Home'}
+              {isChunkOrLazyError ? 'Clear Cache & Retry' : 'Return to Student Portal Home'}
             </button>
           </div>
         </div>

@@ -32,13 +32,13 @@ export interface StoredCoordinatorSession {
   state_detail?: string;
 }
 
-import { 
-  COORDINATOR_SESSION_KEY, 
-  isSessionValid, 
-  startSession, 
+import {
+  COORDINATOR_SESSION_KEY,
+  isSessionValid,
+  startSession,
   endSession,
-  cleanupSessionNotifications
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { cleanupSessionNotifications } from '@kits-eos/shared/src/utils/notificationCleanup';
 import { supabase } from '@kits-eos/shared/src/api/client';
 
 const STORAGE_KEY = COORDINATOR_SESSION_KEY;

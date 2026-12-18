@@ -350,7 +350,7 @@ export async function renderAssessmentResultToCanvas(
 
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 11px "Montserrat", sans-serif';
-  ctx.fillText(options.isPassed ? 'Official Certificate Granted' : 'Progress Opportunity', m4X + 25, currentY + 115);
+  ctx.fillText(options.isPassed ? 'Passing Standard Met' : 'Progress Opportunity', m4X + 25, currentY + 115);
 
   // 6. Question Breakdown & Proctoring Section
   currentY += 195;

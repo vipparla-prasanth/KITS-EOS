@@ -8,25 +8,14 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { assessmentService, type Assessment } from '@kits-eos/shared';
+import { DateTimePicker } from '../ui/DateTimePicker';
 
 interface AssessmentReopenModalProps {
   isOpen: boolean;
   onClose: () => void;
   assessment: Assessment | null;
   onSuccess: (result: any) => void;
-}
-
-/**
- * Format Date to local datetime-local input string: YYYY-MM-DDTHH:mm
- */
-function toLocalDatetimeString(date: Date): string {
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  const hh = pad(date.getHours());
-  const mm = pad(date.getMinutes());
-  return `${y}-${m}-${d}T${hh}:${mm}`;
+  coordinatorToken?: string | null;
 }
 
 export function AssessmentReopenModal({
@@ -34,6 +23,7 @@ export function AssessmentReopenModal({
   onClose,
   assessment,
   onSuccess,
+  coordinatorToken,
 }: AssessmentReopenModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,17 +46,15 @@ export function AssessmentReopenModal({
       const expired = now >= new Date(assessment.end_time);
       setExtendSchedule(expired);
 
-      // Default start time: Keep existing start or set to now if start was past
-      const originalStart = new Date(assessment.start_time);
-      setNewStartTime(toLocalDatetimeString(originalStart));
+      // Keep exact persisted start ISO string without truncating timezone/seconds
+      setNewStartTime(assessment.start_time || now.toISOString());
 
-      // Default new end time: 1 hour from now or existing end time if in future
+      // Default new end time: 1 hour from now or existing end time verbatim if in future
       if (expired) {
         const suggestedEnd = new Date(now.getTime() + 60 * 60 * 1000);
-        setNewEndTime(toLocalDatetimeString(suggestedEnd));
+        setNewEndTime(suggestedEnd.toISOString());
       } else {
-        const originalEnd = new Date(assessment.end_time);
-        setNewEndTime(toLocalDatetimeString(originalEnd));
+        setNewEndTime(assessment.end_time || '');
       }
     }
   }, [isOpen, assessment]);
@@ -74,7 +62,7 @@ export function AssessmentReopenModal({
   if (!isOpen || !assessment) return null;
 
   const now = new Date();
-  const minEndTimeString = toLocalDatetimeString(new Date(now.getTime() + 60 * 1000));
+  const minEndTimeString = new Date(now.getTime() + 60 * 1000).toISOString();
 
   const handleReopen = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,17 +97,28 @@ export function AssessmentReopenModal({
         return;
       }
 
-      targetStartISO = parsedStart.toISOString();
-      targetEndISO = parsedEnd.toISOString();
+      targetStartISO =
+        newStartTime && newStartTime === assessment.start_time
+          ? assessment.start_time
+          : parsedStart.toISOString();
+      targetEndISO =
+        newEndTime === assessment.end_time
+          ? assessment.end_time
+          : parsedEnd.toISOString();
     }
 
     setLoading(true);
 
     try {
+      const defaultReason = coordinatorToken
+        ? 'Reopened by assessment coordinator'
+        : 'Reopened by administrator';
+
       const { data, error: err } = await assessmentService.reopenAssessment(assessment.id, {
         newStartTime: targetStartISO,
         newEndTime: targetEndISO,
-        reason: reason.trim() || 'Reopened by administrator',
+        reason: reason.trim() || defaultReason,
+        coordinatorToken: coordinatorToken || null,
       });
 
       if (err) throw err;
@@ -223,27 +222,21 @@ export function AssessmentReopenModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    Start Time
-                  </label>
-                  <input
-                    type="datetime-local"
+                  <DateTimePicker
+                    id="reopen_start_time"
+                    label="Start Time"
                     value={newStartTime}
-                    onChange={(e) => setNewStartTime(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-blue/20 focus:border-kits-blue"
+                    onChange={(iso) => setNewStartTime(iso)}
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                    New Closing Time *
-                  </label>
-                  <input
-                    type="datetime-local"
-                    min={minEndTimeString}
-                    value={newEndTime}
-                    onChange={(e) => setNewEndTime(e.target.value)}
+                  <DateTimePicker
+                    id="reopen_end_time"
+                    label="New Closing Time"
                     required
-                    className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-blue/20 focus:border-kits-blue"
+                    value={newEndTime}
+                    onChange={(iso) => setNewEndTime(iso)}
+                    minDate={newStartTime || minEndTimeString}
                   />
                 </div>
               </div>
@@ -276,27 +269,21 @@ export function AssessmentReopenModal({
               {extendSchedule && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      Start Time
-                    </label>
-                    <input
-                      type="datetime-local"
+                    <DateTimePicker
+                      id="reopen_extend_start_time"
+                      label="Start Time"
                       value={newStartTime}
-                      onChange={(e) => setNewStartTime(e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-blue/20 focus:border-kits-blue"
+                      onChange={(iso) => setNewStartTime(iso)}
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                      New Closing Time *
-                    </label>
-                    <input
-                      type="datetime-local"
-                      min={minEndTimeString}
-                      value={newEndTime}
-                      onChange={(e) => setNewEndTime(e.target.value)}
+                    <DateTimePicker
+                      id="reopen_extend_end_time"
+                      label="New Closing Time"
                       required
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-kits-blue/20 focus:border-kits-blue"
+                      value={newEndTime}
+                      onChange={(iso) => setNewEndTime(iso)}
+                      minDate={newStartTime || minEndTimeString}
                     />
                   </div>
                 </div>
@@ -326,7 +313,7 @@ export function AssessmentReopenModal({
             </div>
             <ul className="list-disc list-inside space-y-0.5 text-gray-500 pl-1">
               <li>All historical student attempts, answers, and scores remain permanently saved.</li>
-              <li>Existing certificates and leaderboards are protected from alteration.</li>
+              <li>Existing scorecards and leaderboards are protected from alteration.</li>
               <li>Students who already submitted or were terminated cannot retake (one attempt rule enforced).</li>
             </ul>
           </div>

@@ -1,11 +1,13 @@
 {
   "name": "public-student",
   "private": true,
-  "version": "3.0.0",
+  "version": "5.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:loadtest": "vite --mode loadtest",
     "build": "tsc -b && vite build",
+    "build:loadtest": "tsc -b && vite build --mode loadtest",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -14,6 +16,7 @@
     "@fontsource/cormorant-garamond": "^5.3.0",
     "@fontsource/montserrat": "^5.3.0",
     "@kits-eos/shared": "*",
+    "framer-motion": "^14.10.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.34.0",
     "qrcode.react": "^4.2.0",

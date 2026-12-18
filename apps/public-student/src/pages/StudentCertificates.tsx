@@ -317,7 +317,8 @@ export function StudentCertificates() {
         });
       });
 
-      setCertificates(mappedItems);
+      // Exclude REVOKED certificates so revoked/invalidated credentials are never shown or counted as active
+      setCertificates(mappedItems.filter((c) => c.status !== 'REVOKED'));
     } catch (err: any) {
       console.error('Failed to load certificates:', err);
       setError(err.message || 'An unexpected error occurred while loading certificates.');
@@ -854,7 +855,7 @@ export function StudentCertificates() {
       {/* =========================================================================
           OFFICIAL INSTITUTIONAL CERTIFICATE MODAL
           ========================================================================= */}
-      {selectedCert && selectedCert.status !== 'LOCKED' && createPortal(
+      {selectedCert && selectedCert.status === 'UNLOCKED' && createPortal(
         <div 
           className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-hidden modal-overlay-animate"
           onClick={(e) => {

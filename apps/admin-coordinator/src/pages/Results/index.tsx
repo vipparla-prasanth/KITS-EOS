@@ -475,6 +475,18 @@ export function ResultsList() {
         certMap.set(c.team_member_id, c);
       });
 
+      // Extract published ranks map to accurately assign podiumStatus to ALL winners & runners-up
+      const initialPubData = publishedRes.data?.published ? publishedRes.data : null;
+      const teamRankMap = new Map<string, number>();
+      if (initialPubData?.ranks) {
+        initialPubData.ranks.forEach((rg: any) => {
+          (rg.recipients || []).forEach((rec: any) => {
+            const tid = rec.team_id || rec.id;
+            if (tid) teamRankMap.set(tid, rg.rank);
+          });
+        });
+      }
+
       // Group into canonical candidates
       const candidateList: PodiumCandidate[] = [];
 
@@ -524,7 +536,11 @@ export function ResultsList() {
           const isEligible = attendedMembers > 0 && reg.status === 'CONFIRMED';
 
           let podiumStatus: 'WINNER' | 'RUNNER' | 'THIRD_PLACE' | 'PARTICIPANT' | null = null;
-          if (subData.winner_team_id === team.id) podiumStatus = 'WINNER';
+          const assignedRank = teamRankMap.get(team.id);
+          if (assignedRank === 1) podiumStatus = 'WINNER';
+          else if (assignedRank === 2) podiumStatus = 'RUNNER';
+          else if (assignedRank === 3) podiumStatus = 'THIRD_PLACE';
+          else if (subData.winner_team_id === team.id) podiumStatus = 'WINNER';
           else if (subData.runner_team_id === team.id) podiumStatus = 'RUNNER';
           else if (subData.third_team_id === team.id) podiumStatus = 'THIRD_PLACE';
           else if (subData.results_published) podiumStatus = 'PARTICIPANT';
@@ -1523,6 +1539,18 @@ export function ResultsList() {
                                   {candidate.isTeam ? <Users className="h-3 w-3" /> : <User className="h-3 w-3" />}
                                   {candidate.isTeam ? 'TEAM' : 'SOLO'}
                                 </span>
+
+                                {candidate.podiumStatus && candidate.podiumStatus !== 'PARTICIPANT' && (
+                                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                                    candidate.podiumStatus === 'WINNER'
+                                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                      : candidate.podiumStatus === 'RUNNER'
+                                      ? 'bg-blue-100 text-kits-blue border border-blue-300'
+                                      : 'bg-purple-100 text-purple-900 border border-purple-300'
+                                  }`}>
+                                    {candidate.podiumStatus === 'WINNER' ? '🏆 Winner' : candidate.podiumStatus === 'RUNNER' ? '🥈 Runner-Up' : '🥉 3rd Place'}
+                                  </span>
+                                )}
 
                                 <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border flex items-center gap-1 ${
                                   candidate.isFullyAttended 

@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Trophy,
   Medal,
@@ -24,19 +24,47 @@ import { LeaderboardCelebration } from '../../components/assessments/Leaderboard
 
 export function GlobalLeaderboard() {
   const { user, profile } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const podiumRef = useRef<HTMLDivElement>(null);
   const myRowRef = useRef<HTMLDivElement>(null);
   const [highlightActive, setHighlightActive] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'GLOBAL' | 'ASSESSMENT'>('GLOBAL');
+  const paramAssessmentId = searchParams.get('assessmentId');
+  const paramTab = searchParams.get('tab');
+
+  const [activeTab, setActiveTab] = useState<'GLOBAL' | 'ASSESSMENT'>(() => {
+    if (paramTab === 'ASSESSMENT' || paramAssessmentId) return 'ASSESSMENT';
+    return 'GLOBAL';
+  });
   const [globalEntries, setGlobalEntries] = useState<LeaderboardEntry[]>([]);
   const [assessmentEntries, setAssessmentEntries] = useState<LeaderboardEntry[]>([]);
   const [assessmentsList, setAssessmentsList] = useState<Assessment[]>([]);
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState<string>('');
+  const [selectedAssessmentId, setSelectedAssessmentId] = useState<string>(() => paramAssessmentId || '');
 
   const [loading, setLoading] = useState(true);
+  const [loadingPerAssessment, setLoadingPerAssessment] = useState(false);
+  const [isAssessmentConfidential, setIsAssessmentConfidential] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+
+  const selectedAssessmentIdRef = useRef(selectedAssessmentId);
+  const activeTabRef = useRef(activeTab);
+
+  useEffect(() => {
+    selectedAssessmentIdRef.current = selectedAssessmentId;
+  }, [selectedAssessmentId]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  // Sync state if query parameters change externally
+  useEffect(() => {
+    if (paramAssessmentId) {
+      setSelectedAssessmentId(paramAssessmentId);
+      setActiveTab('ASSESSMENT');
+    }
+  }, [paramAssessmentId]);
 
   // 1. Load Initial Global Leaderboard & Available Assessments
   useEffect(() => {
@@ -52,14 +80,21 @@ export function GlobalLeaderboard() {
           setGlobalEntries(globalRes.data);
         }
         if (asmRes.data && asmRes.data.length > 0) {
-          const now = new Date();
-          const closedList = asmRes.data.filter(
+          const validList = asmRes.data.filter(
             (asm: Assessment) =>
-              asm.status === 'CLOSED' && !!asm.end_time && now >= new Date(asm.end_time)
+              (asm.status === 'PUBLISHED' || asm.status === 'CLOSED') && !asm.is_deleted
           );
-          setAssessmentsList(closedList);
-          if (closedList.length > 0) {
-            setSelectedAssessmentId(closedList[0].id);
+          setAssessmentsList(validList);
+          if (validList.length > 0) {
+            setSelectedAssessmentId((prev) => {
+              if (prev && (prev === paramAssessmentId || validList.some((v) => v.id === prev))) {
+                return prev;
+              }
+              if (paramAssessmentId && validList.some((v) => v.id === paramAssessmentId)) {
+                return paramAssessmentId;
+              }
+              return validList[0].id;
+            });
           }
         }
       } catch (err) {
@@ -76,39 +111,75 @@ export function GlobalLeaderboard() {
   useEffect(() => {
     if (activeTab === 'ASSESSMENT' && selectedAssessmentId) {
       let isMounted = true;
+      setLoadingPerAssessment(true);
+      setIsAssessmentConfidential(false);
+
       async function loadPerAssessment() {
-        const { data } = await assessmentService.getAssessmentLeaderboard(selectedAssessmentId);
-        if (isMounted && data) {
-          setAssessmentEntries(data);
+        try {
+          const res = await assessmentService.getAssessmentLeaderboard(selectedAssessmentId);
+          if (!isMounted) return;
+          if (res.isConfidential) {
+            setIsAssessmentConfidential(true);
+            setAssessmentEntries([]);
+          } else if (res.data) {
+            setIsAssessmentConfidential(false);
+            setAssessmentEntries(res.data);
+          }
+        } catch (err) {
+          console.error('Failed to load per-assessment standings:', err);
+        } finally {
+          if (isMounted) setLoadingPerAssessment(false);
         }
       }
       loadPerAssessment();
+
+      // Poll every 8 seconds for live ranking telemetry fallback
+      const interval = setInterval(loadPerAssessment, 8000);
+
       return () => {
         isMounted = false;
+        clearInterval(interval);
       };
     }
   }, [activeTab, selectedAssessmentId]);
 
-  // 3. Supabase Realtime Subscription for Live Score Broadcasts
+  // 3. Supabase Realtime Subscription for Live Score Broadcasts (Stable lifecycle)
   useEffect(() => {
+    let isMounted = true;
+
+    const refreshActiveData = async () => {
+      if (!isMounted) return;
+      try {
+        const { data: updatedGlobal } = await assessmentService.getGlobalLeaderboard();
+        if (isMounted && updatedGlobal) setGlobalEntries(updatedGlobal);
+
+        const currentAsmId = selectedAssessmentIdRef.current;
+        if (currentAsmId) {
+          const res = await assessmentService.getAssessmentLeaderboard(currentAsmId);
+          if (isMounted) {
+            if (res.isConfidential) {
+              setIsAssessmentConfidential(true);
+              setAssessmentEntries([]);
+            } else if (res.data) {
+              setIsAssessmentConfidential(false);
+              setAssessmentEntries(res.data);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to refresh leaderboard from event:', err);
+      }
+    };
+
     const channel = supabase
       .channel('public:assessment_leaderboard_events')
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'assessment_leaderboard_events' },
-        async () => {
-          // Refresh global leaderboard when an attempt is finalized
-          const { data: updatedGlobal } = await assessmentService.getGlobalLeaderboard();
-          if (updatedGlobal) setGlobalEntries(updatedGlobal);
-
-          // If currently viewing per-assessment, refresh that too
-          if (selectedAssessmentId) {
-            const { data: updatedAsm } = await assessmentService.getAssessmentLeaderboard(selectedAssessmentId);
-            if (updatedAsm) setAssessmentEntries(updatedAsm);
-          }
-        }
+        refreshActiveData
       )
       .subscribe((status) => {
+        if (!isMounted) return;
         if (status === 'SUBSCRIBED') {
           setRealtimeConnected(true);
         } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
@@ -117,9 +188,10 @@ export function GlobalLeaderboard() {
       });
 
     return () => {
+      isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [selectedAssessmentId]);
+  }, []);
 
   // Active entries based on tab
   const activeEntries = activeTab === 'GLOBAL' ? globalEntries : assessmentEntries;
@@ -241,7 +313,10 @@ export function GlobalLeaderboard() {
         <div className="flex items-center p-1.5 bg-gray-100 rounded-2xl border border-gray-200">
           <button
             type="button"
-            onClick={() => setActiveTab('GLOBAL')}
+            onClick={() => {
+              setActiveTab('GLOBAL');
+              setSearchParams({});
+            }}
             className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black transition ${
               activeTab === 'GLOBAL'
                 ? 'bg-white text-gray-900 shadow-sm'
@@ -253,7 +328,14 @@ export function GlobalLeaderboard() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('ASSESSMENT')}
+            onClick={() => {
+              setActiveTab('ASSESSMENT');
+              if (selectedAssessmentId) {
+                setSearchParams({ tab: 'ASSESSMENT', assessmentId: selectedAssessmentId });
+              } else {
+                setSearchParams({ tab: 'ASSESSMENT' });
+              }
+            }}
             className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black transition ${
               activeTab === 'ASSESSMENT'
                 ? 'bg-white text-gray-900 shadow-sm'
@@ -271,12 +353,16 @@ export function GlobalLeaderboard() {
             {assessmentsList.length > 0 ? (
               <select
                 value={selectedAssessmentId}
-                onChange={(e) => setSelectedAssessmentId(e.target.value)}
+                onChange={(e) => {
+                  const newId = e.target.value;
+                  setSelectedAssessmentId(newId);
+                  setSearchParams({ tab: 'ASSESSMENT', assessmentId: newId });
+                }}
                 className="w-full px-4 py-2.5 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-kits-red"
               >
                 {assessmentsList.map((asm) => (
                   <option key={asm.id} value={asm.id}>
-                    {asm.title}
+                    {asm.title} {asm.status === 'PUBLISHED' ? '● [LIVE]' : ''}
                   </option>
                 ))}
               </select>
@@ -301,16 +387,63 @@ export function GlobalLeaderboard() {
         </div>
       </div>
 
-      {loading ? (
-        <div className="p-16 text-center text-gray-500 font-bold animate-pulse">
-          Loading rankings...
+      {loading || (activeTab === 'ASSESSMENT' && loadingPerAssessment && assessmentEntries.length === 0) ? (
+        <div className="space-y-6 motion-safe:animate-pulse" role="status" aria-busy="true">
+          {/* Podium Skeleton */}
+          <div className="grid grid-cols-3 gap-3 sm:gap-6 max-w-lg mx-auto pt-6 items-end">
+            {/* Rank 2 */}
+            <div className="bg-white rounded-2xl border border-gray-200/90 p-4 flex flex-col items-center space-y-2 h-44 justify-end">
+              <div className="h-12 w-12 rounded-full bg-gray-200" />
+              <div className="h-3 w-16 bg-gray-200 rounded" />
+              <div className="h-5 w-10 bg-gray-100 rounded" />
+              <div className="h-6 w-full bg-slate-100 rounded-lg" />
+            </div>
+            {/* Rank 1 */}
+            <div className="bg-white rounded-2xl border-2 border-amber-200 p-4 flex flex-col items-center space-y-2 h-52 justify-end shadow-md">
+              <div className="h-14 w-14 rounded-full bg-amber-100" />
+              <div className="h-3.5 w-20 bg-gray-200 rounded" />
+              <div className="h-5 w-12 bg-amber-50 rounded" />
+              <div className="h-8 w-full bg-amber-100/70 rounded-lg" />
+            </div>
+            {/* Rank 3 */}
+            <div className="bg-white rounded-2xl border border-gray-200/90 p-4 flex flex-col items-center space-y-2 h-40 justify-end">
+              <div className="h-10 w-10 rounded-full bg-gray-200" />
+              <div className="h-3 w-14 bg-gray-200 rounded" />
+              <div className="h-5 w-10 bg-gray-100 rounded" />
+              <div className="h-5 w-full bg-slate-100 rounded-lg" />
+            </div>
+          </div>
+
+          {/* Leaderboard Table / Rows Skeleton */}
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden divide-y divide-gray-100">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="p-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-7 w-7 rounded-lg bg-gray-100" />
+                  <div className="h-9 w-9 rounded-full bg-gray-200" />
+                  <div className="space-y-1">
+                    <div className="h-3.5 w-32 bg-gray-200 rounded" />
+                    <div className="h-2.5 w-20 bg-gray-100 rounded" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-4">
+                  <div className="h-4 w-16 bg-gray-200 rounded" />
+                  <div className="h-4 w-12 bg-gray-100 rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : filteredEntries.length === 0 ? (
         <div className="p-16 text-center bg-white rounded-3xl border border-gray-200">
           <Trophy className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-          <h3 className="text-base font-black text-gray-700">No Standings Available Yet</h3>
+          <h3 className="text-base font-black text-gray-700">
+            {isAssessmentConfidential ? 'Examination In Progress' : 'No Standings Available Yet'}
+          </h3>
           <p className="text-xs text-gray-400 mt-1 max-w-sm mx-auto">
-            {searchTerm
+            {isAssessmentConfidential
+              ? 'Standings for this assessment will be released once the official examination has concluded.'
+              : searchTerm
               ? `No candidates match "${searchTerm}".`
               : 'Standings will appear here as soon as candidates submit and finalize their assessment attempts.'}
           </p>
@@ -345,6 +478,11 @@ export function GlobalLeaderboard() {
                       </span>
                     )}
                   </h3>
+                  {top2.roll_number && (
+                    <span className="text-[11px] font-mono font-bold text-slate-600 block mt-0.5">
+                      {top2.roll_number}
+                    </span>
+                  )}
                   <p className="text-2xl font-black text-slate-700 mt-2">
                     {top2.score ?? top2.question_score ?? top2.total_score ?? 0}{' '}
                     <span className="text-xs font-bold text-gray-500">MARKS</span>
@@ -380,6 +518,11 @@ export function GlobalLeaderboard() {
                     </span>
                   )}
                 </h3>
+                {top1.roll_number && (
+                  <span className="text-xs font-mono font-bold text-amber-900/80 block mt-0.5">
+                    {top1.roll_number}
+                  </span>
+                )}
                 <p className="text-3xl font-black text-amber-700 mt-2">
                   {top1.score ?? top1.question_score ?? top1.total_score ?? 0}{' '}
                   <span className="text-sm font-bold text-amber-900/70">MARKS</span>
@@ -410,6 +553,11 @@ export function GlobalLeaderboard() {
                       </span>
                     )}
                   </h3>
+                  {top3.roll_number && (
+                    <span className="text-[11px] font-mono font-bold text-amber-900/80 block mt-0.5">
+                      {top3.roll_number}
+                    </span>
+                  )}
                   <p className="text-2xl font-black text-amber-800 mt-2">
                     {top3.score ?? top3.question_score ?? top3.total_score ?? 0}{' '}
                     <span className="text-xs font-bold text-gray-500">MARKS</span>
@@ -490,8 +638,8 @@ export function GlobalLeaderboard() {
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] font-bold text-gray-400">
-                            Verified Candidate
+                          <div className="text-[11px] font-bold text-gray-500 font-mono">
+                            {entry.roll_number ? `${entry.roll_number} • Verified Candidate` : 'Verified Candidate'}
                           </div>
                         </div>
                       </div>

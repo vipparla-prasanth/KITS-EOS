@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import type { ActiveAppMode, CoordinatorSession } from './types';
 import { Header } from './components/Header';
 import { PublicPortal } from './components/PublicPortal';
-import { CoordinatorPortal } from './components/CoordinatorPortal';
+const CoordinatorPortal = lazy(() => import('./components/CoordinatorPortal').then((m) => ({ default: m.CoordinatorPortal })));
 import { getStoredCoordinatorSession, clearStoredCoordinatorSession } from './utils/authUtils';
-import { CookieConsentBanner, openCookiePreferencesModal, KitsNotFound } from '@kits-eos/shared';
+import { CookieConsentBanner } from '@kits-eos/shared/src/components/CookieConsentBanner';
+import { openCookiePreferencesModal } from '@kits-eos/shared/src/utils/cookieConsent';
+import { KitsNotFound } from '@kits-eos/shared/src/components/KitsNotFound';
 
 function isRouteInvalid(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -73,9 +75,17 @@ export function App() {
         ) : activeMode === 'PUBLIC' ? (
           <PublicPortal />
         ) : (
-          <CoordinatorPortal
-            onLogout={handleLogout}
-          />
+          <Suspense
+            fallback={
+              <div className="py-20 text-center text-xs font-bold text-gray-500">
+                Loading Coordinator Operations Portal...
+              </div>
+            }
+          >
+            <CoordinatorPortal
+              onLogout={handleLogout}
+            />
+          </Suspense>
         )}
       </main>
 

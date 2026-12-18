@@ -64,7 +64,7 @@ export function DigitalIdCard(props: IdCardProps) {
     qrIdentity,
     qrPayload,
     hideActions = false,
-    academicYear = '2025-26',
+    academicYear = '2026 - 2027',
   } = props;
 
   const cardId = `digital-id-card-${registrationId.slice(0, 8)}`;

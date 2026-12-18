@@ -14,7 +14,12 @@ import {
   Clock
 } from 'lucide-react';
 
-import { DEPARTMENTS, DEFAULT_COLLEGE, CollegeSelect, formatDateTime12h, consumeSessionExpiredNotice } from '@kits-eos/shared';
+import { DEPARTMENTS, DEFAULT_COLLEGE } from '@kits-eos/shared/src/constants/academic';
+import { CollegeSelect } from '@kits-eos/shared/src/components/CollegeSelect';
+import { formatDateTime12h } from '@kits-eos/shared/src/utils/date';
+import { consumeSessionExpiredNotice } from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { CURRENT_PRIVACY_NOTICE_VERSION } from '@kits-eos/shared/src/utils/privacyNotice';
+import { handleUppercaseInputChange } from '@kits-eos/shared/src/utils/inputNormalization';
 
 import { AccountSuspendedScreen } from '../components/AccountSuspendedScreen';
 import { PasswordInput } from '../components/ui/PasswordInput';
@@ -171,14 +176,14 @@ export function Login() {
       }
 
       const { error: err } = await signUp(signUpEmail.trim(), signUpPassword, {
-        full_name: signUpFullName.trim(),
+        full_name: signUpFullName.trim().toUpperCase(),
         roll_number: signUpRollNumber.trim().toUpperCase(),
         college: signUpCollege.trim(),
         department: signUpDepartment,
-        other_department: signUpDepartment === 'OTHER' ? signUpOtherDepartment.trim() : null,
+        other_department: signUpDepartment === 'OTHER' ? signUpOtherDepartment.trim().toUpperCase() : null,
         year_of_study: Number(signUpYearOfStudy),
         phone: signUpPhone.trim(),
-        privacy_notice_version: '1.0',
+        privacy_notice_version: CURRENT_PRIVACY_NOTICE_VERSION,
         privacy_acknowledged_at: new Date().toISOString(),
       } as any, from);
 
@@ -420,10 +425,10 @@ export function Login() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. John Doe"
+                    placeholder="e.g. JOHN DOE"
                     value={signUpFullName}
-                    onChange={(e) => setSignUpFullName(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                    onChange={(e) => handleUppercaseInputChange(e, setSignUpFullName)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                   />
                 </div>
 
@@ -437,7 +442,7 @@ export function Login() {
                       required
                       placeholder="URK22CS1001"
                       value={signUpRollNumber}
-                      onChange={(e) => setSignUpRollNumber(e.target.value)}
+                      onChange={(e) => handleUppercaseInputChange(e, setSignUpRollNumber)}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                     />
                   </div>
@@ -487,8 +492,8 @@ export function Login() {
                       required
                       placeholder="Enter your department name"
                       value={signUpOtherDepartment}
-                      onChange={(e) => setSignUpOtherDepartment(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                      onChange={(e) => handleUppercaseInputChange(e, setSignUpOtherDepartment)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                     />
                   </div>
                 )}
@@ -564,7 +569,7 @@ export function Login() {
                     <span className="text-[10px] text-gray-700 leading-tight">
                       I have read the{' '}
                       <a
-                        href="/privacy"
+                        href="/privacy?tab=notice"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="font-bold text-kits-blue hover:underline"
@@ -572,7 +577,17 @@ export function Login() {
                       >
                         Privacy Notice
                       </a>{' '}
-                      and understand how my personal data will be processed for KITS-EOS event participation and institutional operations.
+                      and{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-kits-red hover:underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Terms & Conditions
+                      </a>{' '}
+                      (Version 4.0) and understand how my personal data will be processed for KITS-EOS event participation and institutional operations.
                     </span>
                   </label>
                 </div>
@@ -773,10 +788,10 @@ export function Login() {
                     <input
                       type="text"
                       required
-                      placeholder="e.g. John Doe"
+                      placeholder="e.g. JOHN DOE"
                       value={signUpFullName}
-                      onChange={(e) => setSignUpFullName(e.target.value)}
-                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                      onChange={(e) => handleUppercaseInputChange(e, setSignUpFullName)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                     />
                   </div>
 
@@ -790,7 +805,7 @@ export function Login() {
                         required
                         placeholder="URK22CS1001"
                         value={signUpRollNumber}
-                        onChange={(e) => setSignUpRollNumber(e.target.value)}
+                        onChange={(e) => handleUppercaseInputChange(e, setSignUpRollNumber)}
                         className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-mono uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                       />
                     </div>
@@ -840,8 +855,8 @@ export function Login() {
                         required
                         placeholder="Enter your department name"
                         value={signUpOtherDepartment}
-                        onChange={(e) => setSignUpOtherDepartment(e.target.value)}
-                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
+                        onChange={(e) => handleUppercaseInputChange(e, setSignUpOtherDepartment)}
+                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs uppercase text-gray-900 focus:ring-1 focus:ring-kits-blue focus:border-kits-blue"
                       />
                     </div>
                   )}
@@ -918,7 +933,7 @@ export function Login() {
                     <span className="text-[9.5px] text-gray-700 leading-tight">
                       I have read the{' '}
                       <a
-                        href="/privacy"
+                        href="/privacy?tab=notice"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="font-bold text-kits-blue hover:underline"
@@ -926,7 +941,17 @@ export function Login() {
                       >
                         Privacy Notice
                       </a>{' '}
-                      and understand how my data will be processed.
+                      and{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-kits-red hover:underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Terms
+                      </a>{' '}
+                      (v4.0) and understand how my data will be processed.
                     </span>
                   </label>
                 </div>

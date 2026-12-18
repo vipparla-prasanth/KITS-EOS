@@ -14,11 +14,11 @@ describe('Version Plugin & Version Resolution', () => {
     expect(SEMVER_REGEX.test('invalid')).toBe(false);
   });
 
-  it('resolves authoritative 3.0.0 product version from root package.json', () => {
+  it('resolves authoritative 5.8.0 product version from root package.json', () => {
     const rootDir = path.resolve(__dirname, '..');
     const info = resolveAppVersion(rootDir);
 
-    expect(info.version).toBe('3.0.0');
+    expect(info.version).toBe('5.8.0');
     expect(typeof info.buildId).toBe('string');
     expect(info.buildId.length).toBeGreaterThan(0);
     expect(typeof info.builtAt).toBe('string');
@@ -38,7 +38,7 @@ describe('Version Plugin & Version Resolution', () => {
     expect(typeof closeBundleHandler).toBe('function');
 
     const config = (plugin.config as any)();
-    expect(config.define.__APP_VERSION__).toBe(JSON.stringify('3.0.0'));
+    expect(config.define.__APP_VERSION__).toBe(JSON.stringify('5.8.0'));
     expect(config.define.__APP_BUILD_ID__).toBeTruthy();
   });
 });

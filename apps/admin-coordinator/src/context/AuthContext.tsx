@@ -1,17 +1,18 @@
-import { createContext, useContext, useEffect, useState, useRef } from 'react';
+import { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
-import { supabase, invokeAdminEdgeFunction } from '@kits-eos/shared';
-import { 
-  initSessionLifecycle, 
-  startSession, 
-  endSession, 
-  onSessionExpired, 
-  isSessionValid, 
-  SessionExpiryNotice,
+import { supabase, invokeAdminEdgeFunction } from '@kits-eos/shared/src/api/client';
+import {
+  initSessionLifecycle,
+  startSession,
+  endSession,
+  onSessionExpired,
+  isSessionValid,
   isOAuthCallbackInProgress,
   triggerExpiry,
-  cleanupSessionNotifications
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { SessionExpiryNotice } from '@kits-eos/shared/src/components/SessionExpiryNotice';
+import { cleanupSessionNotifications } from '@kits-eos/shared/src/utils/notificationCleanup';
+import { clearNotificationCenterCache } from '@kits-eos/shared/src/components/NotificationCenter';
 
 export type UserRole = 'STUDENT' | 'ADMIN' | 'COORDINATOR' | 'PAYMENT_MANAGER' | null;
 export type UserStatus = 'ACTIVE' | 'DEACTIVATED' | 'ANONYMIZED' | null;
@@ -51,7 +52,12 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUserRaw] = useState<User | null>(null);
+  const userRef = useRef<User | null>(null);
+  const setUser = (newUser: User | null) => {
+    userRef.current = newUser;
+    setUserRaw(newUser);
+  };
   const [role, setRole] = useState<UserRole>(null);
   const [status, setStatus] = useState<UserStatus>(null);
   const [isAllowlisted, setIsAllowlisted] = useState<boolean>(false);
@@ -61,7 +67,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authStateRef.current = state;
     setAuthStateRaw(state);
   };
-  const [profileState, setProfileState] = useState<ProfileState>('IDLE');
+  const [profileState, setProfileStateRaw] = useState<ProfileState>('IDLE');
+  const profileStateRef = useRef<ProfileState>('IDLE');
+  const setProfileState = (state: ProfileState) => {
+    profileStateRef.current = state;
+    setProfileStateRaw(state);
+  };
   const [error, setError] = useState<Error | null>(null);
 
   // Sequential counter to prevent stale asynchronous profile resolutions from clobbering state
@@ -78,7 +89,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const rolePromise = (async () => {
       const thisSeq = ++fetchSeqRef.current;
-      setProfileState('LOADING');
+      // Only set to LOADING if profile has not been resolved yet.
+      // If already RESOLVED, keep RESOLVED so ProtectedRoute stays mounted and in-memory form state is never destroyed on tab switch.
+      if (profileStateRef.current !== 'RESOLVED') {
+        setProfileState('LOADING');
+      }
       setError(null);
 
       try {
@@ -398,25 +413,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setSession(newSession);
           setUser(newSession.user);
           setAuthState('AUTHENTICATED');
-          await fetchUserRole(newSession.user.id, newSession.user.email);
+          if (profileStateRef.current !== 'RESOLVED' || userRef.current?.id !== newSession.user.id) {
+            await fetchUserRole(newSession.user.id, newSession.user.email);
+          }
 
-          // Non-blocking login notification (fire and forget)
-          // Uses session-scoped deduplication so page refresh / tab switch / auth state cycles never re-trigger duplicate requests
+          // Non-blocking login notification (fire-and-forget deferred dispatch)
+          // Uses session-scoped deduplication so page refresh / tab switch / token refreshes never re-trigger duplicate requests
+          // Scheduled with a timeout so it executes after dashboard mount and does not compete for initial connection budget
           if (newSession.access_token && isEmailAllowlisted(newSession.user.email)) {
-            const notifiedKey = `kits_eos_login_notified_${newSession.user.id}_${newSession.access_token.slice(-16)}`;
+            const notifiedKey = `kits_eos_login_notified_${newSession.user.id}`;
             if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem(notifiedKey)) {
               sessionStorage.setItem(notifiedKey, 'in_flight');
-              invokeAdminEdgeFunction('admin-login-notification').then((res) => {
-                if (res.error) {
+              setTimeout(() => {
+                invokeAdminEdgeFunction('admin-login-notification').then((res) => {
+                  if (res.error) {
+                    sessionStorage.removeItem(notifiedKey);
+                    console.warn('Login notification notice:', res.error);
+                  } else {
+                    sessionStorage.setItem(notifiedKey, 'notified');
+                  }
+                }).catch(err => {
                   sessionStorage.removeItem(notifiedKey);
-                  console.warn('Login notification notice:', res.error);
-                } else {
-                  sessionStorage.setItem(notifiedKey, 'notified');
-                }
-              }).catch(err => {
-                sessionStorage.removeItem(notifiedKey);
-                console.warn('Login notification notice (non-blocking):', err);
-              });
+                  console.warn('Login notification notice (non-blocking):', err);
+                });
+              }, 1200);
             }
           }
         }
@@ -425,7 +445,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setSession(newSession);
           setUser(newSession.user);
           setAuthState('AUTHENTICATED');
-          if (profileState === 'ERROR' || profileState === 'IDLE') {
+          if (profileStateRef.current === 'ERROR' || profileStateRef.current === 'IDLE') {
             await fetchUserRole(newSession.user.id, newSession.user.email);
           }
         }
@@ -450,8 +470,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     setAuthState('INITIALIZING');
+    clearNotificationCenterCache();
     try {
       await cleanupSessionNotifications({ timeoutMs: 2000 });
     } catch {
@@ -472,26 +493,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthState('UNAUTHENTICATED');
       setProfileState('IDLE');
     }
-  };
+  }, []);
 
   // isLoading is true while either authentication or profile authorization is in-flight
   const isLoading = authState === 'INITIALIZING' || profileState === 'LOADING' || (authState === 'AUTHENTICATED' && profileState === 'IDLE');
 
+  const authValue = useMemo<AuthContextType>(
+    () => ({
+      session,
+      user,
+      role,
+      status,
+      isAllowlisted,
+      authState,
+      profileState,
+      isLoading,
+      error,
+      signOut,
+    }),
+    [session, user, role, status, isAllowlisted, authState, profileState, isLoading, error, signOut]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        session,
-        user,
-        role,
-        status,
-        isAllowlisted,
-        authState,
-        profileState,
-        isLoading,
-        error,
-        signOut,
-      }}
-    >
+    <AuthContext.Provider value={authValue}>
       <SessionExpiryNotice />
       {children}
     </AuthContext.Provider>

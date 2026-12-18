@@ -14,6 +14,10 @@ import {
   Sparkles,
   X,
   Star,
+  Check,
+  Building2,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import {
   assessmentService,
@@ -23,6 +27,8 @@ import {
   type AssessmentAttemptAnswer,
 } from '@kits-eos/shared';
 import { playRegistrationSuccessSound } from '../../utils/registrationSound';
+import { getGuestCandidateSession } from '../../utils/guestExamHelpers';
+import { useAuth } from '../../context/AuthContext';
 import {
   saveLocalAnswer,
   getLocalAnswers,
@@ -34,6 +40,7 @@ import {
   clearSubmissionIdempotencyKey,
   getNextRevision,
   type LocalAnswerRecord,
+  type AnswerSyncState,
 } from '../../utils/assessmentStorage';
 
 const LOCAL_MOTIVATIONAL_QUOTES = [
@@ -50,15 +57,21 @@ const LOCAL_MOTIVATIONAL_QUOTES = [
 export function AssessmentAttempt() {
   const { assessmentId } = useParams<{ assessmentId: string }>();
   const navigate = useNavigate();
+  const { profile, user } = useAuth();
 
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [attempt, setAttempt] = useState<AssessmentAttempt | null>(null);
   const [questions, setQuestions] = useState<AssessmentQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  // Selected Answers Map: questionId -> { selectedOptionId, selectedBoolean }
+  // Selected Answers Map: questionId -> { selectedOptionId, selectedOptionIds, selectedBoolean, textAnswer }
   const [answersMap, setAnswersMap] = useState<
-    Record<string, { selectedOptionId?: string | null; selectedBoolean?: boolean | null }>
+    Record<string, {
+      selectedOptionId?: string | null;
+      selectedOptionIds?: string[] | null;
+      selectedBoolean?: boolean | null;
+      textAnswer?: string | null;
+    }>
   >({});
 
   const [loading, setLoading] = useState(true);
@@ -66,6 +79,8 @@ export function AssessmentAttempt() {
 
   // Autosave Status: 'IDLE' | 'SAVING' | 'SAVED' | 'ERROR'
   const [saveStatus, setSaveStatus] = useState<'IDLE' | 'SAVING' | 'SAVED' | 'ERROR'>('SAVED');
+  const [answerSyncStatusMap, setAnswerSyncStatusMap] = useState<Record<string, AnswerSyncState>>({});
+  const [copiedRecoveryCode, setCopiedRecoveryCode] = useState(false);
 
   // Submission Lifecycle State Machine:
   // 'READY' -> 'SUBMITTING' -> 'VERIFYING' -> 'RETRY_PENDING' -> 'SAVED' -> 'FAILED_RECOVERABLE'
@@ -183,6 +198,18 @@ export function AssessmentAttempt() {
   const lastViolationTimeRef = useRef<number>(0);
   const activeQuestionIdRef = useRef<string | null>(null);
   const viewedQuestionsRef = useRef<Set<string>>(new Set());
+  const guestSessionTokenRef = useRef<string | null>(null);
+
+  const fetchCurrentAttempt = useCallback(
+    async (asmId: string, isGuest: boolean): Promise<{ data: AssessmentAttempt | null; error: any }> => {
+      const token = guestSessionTokenRef.current || getGuestCandidateSession(asmId);
+      if (isGuest && token) {
+        return assessmentService.guestGetAttemptState(asmId, token);
+      }
+      return assessmentService.getMyAttempt(asmId);
+    },
+    []
+  );
 
   useEffect(() => {
     const currentQ = questions[currentIndex];
@@ -190,7 +217,7 @@ export function AssessmentAttempt() {
 
     if (attempt?.id && currentQ?.id && !viewedQuestionsRef.current.has(currentQ.id)) {
       viewedQuestionsRef.current.add(currentQ.id);
-      assessmentService.viewQuestion(attempt.id, currentQ.id).catch(() => {});
+      assessmentService.viewQuestion(attempt.id, currentQ.id, guestSessionTokenRef.current).catch(() => {});
     }
   }, [questions, currentIndex, attempt?.id]);
 
@@ -202,166 +229,232 @@ export function AssessmentAttempt() {
   }, [exitFullscreenSafely]);
 
   // Load Session Data
-  useEffect(() => {
-    async function loadSession() {
-      if (!assessmentId) return;
-      setLoading(true);
-      setError(null);
+  const loadSession = useCallback(async () => {
+    if (!assessmentId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      let attRecord: AssessmentAttempt | null = null;
+      let guestToken: string | null = null;
+      let asmData: Assessment | null = null;
+
+      guestToken = getGuestCandidateSession(assessmentId);
+      guestSessionTokenRef.current = guestToken;
+
+      if (guestToken) {
+        const guestState = await assessmentService.guestGetAttemptState(assessmentId, guestToken);
+        if (guestState.data) {
+          attRecord = guestState.data;
+          asmData = guestState.assessment || null;
+        }
+      }
+
+      if (!asmData) {
+        const asmRes = await assessmentService.getStudentAssessmentById(assessmentId);
+        if (asmRes.error || !asmRes.data) throw asmRes.error || new Error('Assessment not found');
+        asmData = asmRes.data;
+
+        if (asmData.access_mode !== 'GUEST') {
+          const attRes = await assessmentService.getMyAttempt(assessmentId);
+          attRecord = attRes.data;
+        }
+      }
+
+      setAssessment(asmData);
+
+      if (!attRecord) {
+        navigate(`/assessments/${assessmentId}`, { replace: true });
+        return;
+      }
+      if (attRecord.status !== 'IN_PROGRESS') {
+        navigate(`/assessments/${assessmentId}/result`, { replace: true });
+        return;
+      }
+
+      // Controlled request scheduling: Apply 100-700ms random jitter for guest assessments to smooth PostgREST burst
+      if (asmData.access_mode === 'GUEST') {
+        const jitterMs = Math.floor(Math.random() * 600) + 100;
+        await new Promise((r) => setTimeout(r, jitterMs));
+      }
+
+      // Enforce stable randomized layout by passing the attempt ID with bounded retry for transient network / timeout
+      let qRes = await assessmentService.getCandidateQuestions(assessmentId, attRecord.id, guestToken);
+      if (qRes.error) {
+        console.warn('[AssessmentAttempt] Initial question fetch failed, retrying once after 1.5s...', qRes.error);
+        await new Promise((r) => setTimeout(r, 1500));
+        qRes = await assessmentService.getCandidateQuestions(assessmentId, attRecord.id, guestToken);
+      }
+      if (qRes.error) throw qRes.error;
+
+      setAttempt(attRecord);
+      setStrikeCount(attRecord.strike_count || 0);
+      setQuestions(qRes.data || []);
+
+      const activeAttemptId = attRecord.id;
+
+      // Load pre-existing saved answers from server
+      const savedRes = await assessmentService.getSavedAnswers(activeAttemptId, guestToken);
+      const map: Record<string, { selectedOptionId?: string | null; selectedOptionIds?: string[] | null; selectedBoolean?: boolean | null; textAnswer?: string | null }> = {};
+      const initialSyncMap: Record<string, AnswerSyncState> = {};
+
+      if (savedRes.data) {
+        savedRes.data.forEach((ans: AssessmentAttemptAnswer) => {
+          const optIds = ans.selected_option_ids && ans.selected_option_ids.length > 0
+            ? ans.selected_option_ids
+            : (ans.selected_option_id ? [ans.selected_option_id] : []);
+          map[ans.question_id] = {
+            selectedOptionId: ans.selected_option_id,
+            selectedOptionIds: optIds,
+            selectedBoolean: ans.selected_boolean,
+            textAnswer: ans.text_answer,
+          };
+          initialSyncMap[ans.question_id] = 'SERVER_CONFIRMED';
+          // Seed revision map from server-persisted revision (fallback to 0 if null/legacy)
+          const serverRev = ans.client_revision != null ? Number(ans.client_revision) : 0;
+          revisionMapRef.current[ans.question_id] = Math.max(
+            revisionMapRef.current[ans.question_id] || 0,
+            serverRev
+          );
+        });
+      }
+
+      // Recover any local answers from IndexedDB/localStorage that may be newer or un-synced
       try {
-        const [asmRes, attRes] = await Promise.all([
-          assessmentService.getStudentAssessmentById(assessmentId),
-          assessmentService.getMyAttempt(assessmentId),
-        ]);
+        const localAnswers = await getLocalAnswers(activeAttemptId);
+        const unacknowledged: LocalAnswerRecord[] = [];
 
-        if (!attRes.data) {
-          // If no attempt exists yet, navigate back to pre-exam
-          navigate(`/assessments/${assessmentId}`, { replace: true });
-          return;
-        }
-        if (attRes.data.status !== 'IN_PROGRESS') {
-          // If attempt is already finalized (SUBMITTED, TERMINATED, etc.), navigate directly to result
-          navigate(`/assessments/${assessmentId}/result`, { replace: true });
-          return;
-        }
+        localAnswers.forEach((loc) => {
+          const currentHighest = revisionMapRef.current[loc.questionId] || 0;
+          const locOptIds = loc.selectedOptionIds && loc.selectedOptionIds.length > 0
+            ? loc.selectedOptionIds
+            : (loc.selectedOptionId ? [loc.selectedOptionId] : []);
 
-        // Enforce stable randomized layout by passing the attempt ID
-        const qRes = await assessmentService.getCandidateQuestions(assessmentId, attRes.data.id);
-        if (qRes.error) throw qRes.error;
+          if (loc.revision >= currentHighest) {
+            revisionMapRef.current[loc.questionId] = loc.revision;
 
-        setAssessment(asmRes.data);
-        setAttempt(attRes.data);
-        setStrikeCount(attRes.data.strike_count || 0);
-        setQuestions(qRes.data || []);
-
-        const activeAttemptId = attRes.data.id;
-
-        // Load pre-existing saved answers from server
-        const savedRes = await assessmentService.getSavedAnswers(activeAttemptId);
-        const map: Record<string, { selectedOptionId?: string | null; selectedBoolean?: boolean | null }> = {};
-        if (savedRes.data) {
-          savedRes.data.forEach((ans: AssessmentAttemptAnswer) => {
-            map[ans.question_id] = {
-              selectedOptionId: ans.selected_option_id,
-              selectedBoolean: ans.selected_boolean,
-            };
-            // Seed revision map from server-persisted revision (fallback to 0 if null/legacy)
-            const serverRev = ans.client_revision != null ? Number(ans.client_revision) : 0;
-            revisionMapRef.current[ans.question_id] = Math.max(
-              revisionMapRef.current[ans.question_id] || 0,
-              serverRev
-            );
-          });
-        }
-
-        // Recover any local answers from IndexedDB/localStorage that may be newer or un-synced
-        try {
-          const localAnswers = await getLocalAnswers(activeAttemptId);
-          const unacknowledged: LocalAnswerRecord[] = [];
-
-          localAnswers.forEach((loc) => {
-            const currentHighest = revisionMapRef.current[loc.questionId] || 0;
-            if (loc.revision >= currentHighest) {
-              revisionMapRef.current[loc.questionId] = loc.revision;
-
-              if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR') {
-                // Local pending answer takes precedence over server snapshot
-                map[loc.questionId] = {
-                  selectedOptionId: loc.selectedOptionId,
-                  selectedBoolean: loc.selectedBoolean,
-                };
-                unacknowledged.push(loc);
-              } else if (!map[loc.questionId]) {
-                map[loc.questionId] = {
-                  selectedOptionId: loc.selectedOptionId,
-                  selectedBoolean: loc.selectedBoolean,
-                };
-              }
-            } else {
-              // Local draft is older than the server's confirmed revision.
-              // Do NOT overwrite the newer server answer in map!
-              if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR') {
-                markAnswerSynced(activeAttemptId, loc.questionId, loc.revision).catch(() => {});
-              }
+            if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR' || loc.status === 'LOCAL_ONLY' || loc.status === 'SYNCING' || loc.status === 'SYNC_FAILED') {
+              // Local pending answer takes precedence over server snapshot
+              map[loc.questionId] = {
+                selectedOptionId: loc.selectedOptionId,
+                selectedOptionIds: locOptIds,
+                selectedBoolean: loc.selectedBoolean,
+                textAnswer: loc.textAnswer,
+              };
+              initialSyncMap[loc.questionId] = loc.status === 'SYNC_ERROR' || loc.status === 'SYNC_FAILED' ? 'SYNC_FAILED' : 'SYNC_PENDING';
+              unacknowledged.push(loc);
+            } else if (!map[loc.questionId]) {
+              map[loc.questionId] = {
+                selectedOptionId: loc.selectedOptionId,
+                selectedOptionIds: locOptIds,
+                selectedBoolean: loc.selectedBoolean,
+                textAnswer: loc.textAnswer,
+              };
+              initialSyncMap[loc.questionId] = 'SERVER_CONFIRMED';
             }
-          });
+          } else {
+            // Local draft is older than the server's confirmed revision.
+            // Do NOT overwrite the newer server answer in map!
+            if (loc.status === 'LOCAL_PENDING' || loc.status === 'SYNC_ERROR' || loc.status === 'LOCAL_ONLY' || loc.status === 'SYNC_FAILED') {
+              markAnswerSynced(activeAttemptId, loc.questionId, loc.revision).catch(() => {});
+            }
+          }
+        });
 
-          setAnswersMap(map);
+        setAnswersMap(map);
+        setAnswerSyncStatusMap(initialSyncMap);
 
-          // Automatically sync recovered pending answers in the background
-          if (unacknowledged.length > 0) {
-            setSaveStatus('SAVING');
-            Promise.allSettled(
-              unacknowledged.map((item) =>
-                assessmentService
-                  .autosaveAnswer(
-                    activeAttemptId,
-                    item.questionId,
-                    item.selectedOptionId,
-                    item.selectedBoolean,
-                    item.revision
-                  )
-                  .then(async ({ data: syncData, error: syncErr }) => {
-                    if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
-                      await markAnswerSynced(activeAttemptId, item.questionId, item.revision);
-                    } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
-                      await markAnswerSyncError(
-                        activeAttemptId,
-                        item.questionId,
-                        item.revision,
-                        'Deadline elapsed'
-                      );
-                    } else if (syncData?.stale_rejected) {
-                      if (syncData.current_revision) {
-                        revisionMapRef.current[item.questionId] = Math.max(
-                          revisionMapRef.current[item.questionId] || 0,
-                          Number(syncData.current_revision)
-                        );
-                      }
-                      await markAnswerSyncError(
-                        activeAttemptId,
-                        item.questionId,
-                        item.revision,
-                        'Server has a newer revision (stale write rejected)'
-                      );
-                    } else {
-                      await markAnswerSyncError(
-                        activeAttemptId,
-                        item.questionId,
-                        item.revision,
-                        syncErr?.message || syncData?.message || 'Sync error'
+        // Automatically sync recovered pending answers in the background
+        if (unacknowledged.length > 0) {
+          setSaveStatus('SAVING');
+          const token = guestToken || guestSessionTokenRef.current;
+          Promise.allSettled(
+            unacknowledged.map((item) =>
+              assessmentService
+                .autosaveAnswer(
+                  activeAttemptId,
+                  item.questionId,
+                  item.selectedOptionId,
+                  item.selectedBoolean,
+                  item.revision,
+                  item.selectedOptionIds,
+                  token,
+                  item.textAnswer
+                )
+                .then(async ({ data: syncData, error: syncErr }) => {
+                  if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
+                    await markAnswerSynced(activeAttemptId, item.questionId, item.revision);
+                    setAnswerSyncStatusMap((prev) => ({ ...prev, [item.questionId]: 'SERVER_CONFIRMED' }));
+                  } else if (
+                    syncData?.status === 'REVISION_CONFLICT' &&
+                    Number(syncData?.server_revision || syncData?.current_revision || 0) === item.revision
+                  ) {
+                    await markAnswerSynced(activeAttemptId, item.questionId, item.revision);
+                    setAnswerSyncStatusMap((prev) => ({ ...prev, [item.questionId]: 'SERVER_CONFIRMED' }));
+                  } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
+                    await markAnswerSyncError(
+                      activeAttemptId,
+                      item.questionId,
+                      item.revision,
+                      'Deadline elapsed'
+                    );
+                    setAnswerSyncStatusMap((prev) => ({ ...prev, [item.questionId]: 'SYNC_FAILED' }));
+                  } else if (syncData?.stale_rejected) {
+                    if (syncData.current_revision) {
+                      revisionMapRef.current[item.questionId] = Math.max(
+                        revisionMapRef.current[item.questionId] || 0,
+                        Number(syncData.current_revision)
                       );
                     }
-                  })
-              )
-            ).then(async () => {
-              const remaining = await getPendingAnswers(activeAttemptId);
-              setSaveStatus(remaining.length === 0 ? 'SAVED' : 'ERROR');
-            });
-          }
-        } catch (storageErr) {
-          console.warn('[AssessmentAttempt] Local answer recovery notice:', storageErr);
-          setAnswersMap(map);
+                    await markAnswerSyncError(
+                      activeAttemptId,
+                      item.questionId,
+                      item.revision,
+                      'Server has a newer revision (stale write rejected)'
+                    );
+                    setAnswerSyncStatusMap((prev) => ({ ...prev, [item.questionId]: 'SYNC_FAILED' }));
+                  } else {
+                    await markAnswerSyncError(
+                      activeAttemptId,
+                      item.questionId,
+                      item.revision,
+                      syncErr?.message || syncData?.message || 'Sync error'
+                    );
+                    setAnswerSyncStatusMap((prev) => ({ ...prev, [item.questionId]: 'SYNC_FAILED' }));
+                  }
+                })
+            )
+          ).then(async () => {
+            const remaining = await getPendingAnswers(activeAttemptId);
+            setSaveStatus(remaining.length === 0 ? 'SAVED' : 'ERROR');
+          });
         }
-
-        // Initialize authoritative deadline timer
-        const deadlineDate = new Date(attRes.data.deadline);
-        const diffMs = deadlineDate.getTime() - Date.now();
-        setRemainingSeconds(Math.max(0, Math.floor(diffMs / 1000)));
-
-        // Initialize active question position (default to first unattempted question or Question 1)
-        if (qRes.data && qRes.data.length > 0) {
-          const firstUnattempted = qRes.data.findIndex((q: any) => !map[q.id]);
-          setCurrentIndex(firstUnattempted !== -1 ? firstUnattempted : 0);
-        }
-      } catch (err: any) {
-        console.error('Failed to initialize assessment session:', err);
-        setError(err.message || 'Unable to load examination session.');
-      } finally {
-        setLoading(false);
+      } catch (storageErr) {
+        console.warn('[AssessmentAttempt] Local answer recovery notice:', storageErr);
+        setAnswersMap(map);
+        setAnswerSyncStatusMap(initialSyncMap);
       }
+
+      // Initialize authoritative deadline timer
+      const deadlineDate = new Date(attRecord.deadline);
+      const diffMs = deadlineDate.getTime() - Date.now();
+      setRemainingSeconds(Math.max(0, Math.floor(diffMs / 1000)));
+
+      // Initialize active question position (default to first unattempted question or Question 1)
+      if (qRes.data && qRes.data.length > 0) {
+        const firstUnattempted = qRes.data.findIndex((q: any) => !map[q.id]);
+        setCurrentIndex(firstUnattempted !== -1 ? firstUnattempted : 0);
+      }
+    } catch (err: any) {
+      console.error('Failed to initialize assessment session:', err);
+      setError(err.message || 'Unable to load examination session.');
+    } finally {
+      setLoading(false);
     }
-    loadSession();
   }, [assessmentId, navigate]);
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
 
   // Flush any in-flight or pending local answers prior to submission
   // Returns true only when all pending answers are acknowledged by the server.
@@ -373,63 +466,89 @@ export function AssessmentAttempt() {
     });
 
     try {
-      const pending = await getPendingAnswers(attemptId);
+      const token = guestSessionTokenRef.current || (assessmentId ? getGuestCandidateSession(assessmentId) : null);
+      let pending = await getPendingAnswers(attemptId);
       if (pending.length === 0) {
         return true;
       }
 
-      await Promise.allSettled(
-        pending.map((p) =>
-          assessmentService
-            .autosaveAnswer(
-              attemptId,
-              p.questionId,
-              p.selectedOptionId,
-              p.selectedBoolean,
-              p.revision
-            )
-            .then(async ({ data: syncData, error: syncErr }) => {
-              if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
-                await markAnswerSynced(attemptId, p.questionId, p.revision);
-              } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
-                await markAnswerSyncError(
-                  attemptId,
-                  p.questionId,
-                  p.revision,
-                  'Deadline elapsed'
-                );
-              } else if (syncData?.stale_rejected) {
-                if (syncData.current_revision) {
-                  revisionMapRef.current[p.questionId] = Math.max(
-                    revisionMapRef.current[p.questionId] || 0,
-                    Number(syncData.current_revision)
-                  );
-                }
-                await markAnswerSyncError(
-                  attemptId,
-                  p.questionId,
-                  p.revision,
-                  'Server has a newer revision (stale write rejected)'
-                );
-              } else {
-                await markAnswerSyncError(
-                  attemptId,
-                  p.questionId,
-                  p.revision,
-                  syncErr?.message || syncData?.message || 'Sync flush error'
-                );
-              }
-            })
-            .catch(async (netErr: any) => {
-              await markAnswerSyncError(
+      // Bounded retry loop (up to 3 flush cycles with jittered backoff)
+      for (let flushTry = 1; flushTry <= 3 && pending.length > 0; flushTry++) {
+        await Promise.allSettled(
+          pending.map((p) =>
+            assessmentService
+              .autosaveAnswer(
                 attemptId,
                 p.questionId,
+                p.selectedOptionId,
+                p.selectedBoolean,
                 p.revision,
-                netErr.message || 'Network flush error'
-              );
-            })
-        )
-      );
+                p.selectedOptionIds,
+                token,
+                p.textAnswer
+              )
+              .then(async ({ data: syncData, error: syncErr }) => {
+                if (!syncErr && syncData?.success && !syncData?.stale_rejected) {
+                  await markAnswerSynced(attemptId, p.questionId, p.revision);
+                  setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SERVER_CONFIRMED' }));
+                } else if (
+                  syncData?.status === 'REVISION_CONFLICT' &&
+                  Number(syncData?.server_revision || syncData?.current_revision || 0) === p.revision
+                ) {
+                  // Idempotent recovery: server already persisted this exact revision before previous network drop
+                  await markAnswerSynced(attemptId, p.questionId, p.revision);
+                  setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SERVER_CONFIRMED' }));
+                } else if (syncData?.status === 'EXPIRED' || syncData?.expired) {
+                  await markAnswerSyncError(
+                    attemptId,
+                    p.questionId,
+                    p.revision,
+                    'Deadline elapsed'
+                  );
+                  setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SYNC_FAILED' }));
+                } else if (syncData?.stale_rejected) {
+                  if (syncData.current_revision) {
+                    revisionMapRef.current[p.questionId] = Math.max(
+                      revisionMapRef.current[p.questionId] || 0,
+                      Number(syncData.current_revision)
+                    );
+                  }
+                  await markAnswerSyncError(
+                    attemptId,
+                    p.questionId,
+                    p.revision,
+                    'Server has a newer revision (stale write rejected)'
+                  );
+                  setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SYNC_FAILED' }));
+                } else {
+                  await markAnswerSyncError(
+                    attemptId,
+                    p.questionId,
+                    p.revision,
+                    syncErr?.message || syncData?.message || 'Sync flush error'
+                  );
+                  setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SYNC_FAILED' }));
+                }
+              })
+              .catch(async (netErr: any) => {
+                await markAnswerSyncError(
+                  attemptId,
+                  p.questionId,
+                  p.revision,
+                  netErr.message || 'Network flush error'
+                );
+                setAnswerSyncStatusMap((prev) => ({ ...prev, [p.questionId]: 'SYNC_FAILED' }));
+              })
+          )
+        );
+
+        pending = await getPendingAnswers(attemptId);
+        if (pending.length === 0) break;
+        if (flushTry < 3) {
+          const jitter = Math.floor(Math.random() * 400) + 150;
+          await new Promise((r) => setTimeout(r, Math.pow(2, flushTry) * 400 + jitter));
+        }
+      }
 
       // Independently verify remaining unacknowledged answers
       const remaining = await getPendingAnswers(attemptId);
@@ -490,7 +609,7 @@ export function AssessmentAttempt() {
       while (submitTry <= MAX_RETRIES) {
         submitTry++;
         try {
-          const submitRes = await assessmentService.submitAttempt(attempt.id);
+          const submitRes = await assessmentService.submitAttempt(attempt.id, guestSessionTokenRef.current);
           if (!submitRes.error && submitRes.data?.success !== false) {
             verifiedFinal = true;
             if (submitRes.data?.status) {
@@ -507,7 +626,7 @@ export function AssessmentAttempt() {
         // Enforce exact attempt ID matching to prevent matching previous finalized attempts
         setSubmissionPhase('VERIFYING');
         try {
-          const verify = await assessmentService.getMyAttempt(assessmentId);
+          const verify = await fetchCurrentAttempt(assessmentId, assessment?.access_mode === 'GUEST');
           if (verify.data && verify.data.id === attempt.id && verify.data.status !== 'IN_PROGRESS') {
             verifiedFinal = true;
             finalStatus = verify.data.status;
@@ -614,7 +733,8 @@ export function AssessmentAttempt() {
         attempt.id,
         episodeId,
         'TAB_SWITCH',
-        activeQId
+        activeQId,
+        guestSessionTokenRef.current
       );
       if (err) return;
 
@@ -715,7 +835,12 @@ export function AssessmentAttempt() {
   }, [isTerminated, submissionPhase, saveStatus]);
 
   // Answer Selection with Durable Local Persistence & Debounced Autosave
-  const handleSelectAnswer = async (selectedOptionId?: string | null, selectedBoolean?: boolean | null) => {
+  const handleSelectAnswer = async (
+    selectedOptionId?: string | null,
+    selectedBoolean?: boolean | null,
+    selectedOptionIds?: string[] | null,
+    textAnswer?: string | null
+  ) => {
     if (!attempt || questions.length === 0 || isTerminated || submissionPhase === 'SUBMITTING' || submissionPhase === 'VERIFYING') return;
     const currentQ = questions[currentIndex];
     if (!currentQ) return;
@@ -742,10 +867,20 @@ export function AssessmentAttempt() {
       }, 4000);
     }
 
+    // Normalized effective options
+    const effectiveOptionIds = selectedOptionIds !== undefined
+      ? selectedOptionIds
+      : (selectedOptionId ? [selectedOptionId] : null);
+
     // 1. Optimistic UI update
     setAnswersMap((prev) => ({
       ...prev,
-      [currentQ.id]: { selectedOptionId, selectedBoolean },
+      [currentQ.id]: {
+        selectedOptionId: selectedOptionId || null,
+        selectedBoolean: selectedBoolean !== undefined ? selectedBoolean : null,
+        selectedOptionIds: effectiveOptionIds,
+        textAnswer: textAnswer !== undefined ? textAnswer : (prev[currentQ.id]?.textAnswer || null),
+      },
     }));
 
     // 2. Persist locally to IndexedDB/localStorage immediately as LOCAL_PENDING
@@ -755,81 +890,145 @@ export function AssessmentAttempt() {
         questionId: currentQ.id,
         selectedOptionId: selectedOptionId || null,
         selectedBoolean: selectedBoolean !== undefined ? selectedBoolean : null,
+        selectedOptionIds: effectiveOptionIds,
+        textAnswer: textAnswer !== undefined ? textAnswer : null,
         revision: nextRevision,
         status: 'LOCAL_PENDING',
       });
+      setAnswerSyncStatusMap((prev) => ({ ...prev, [currentQ.id]: 'SYNCING' }));
     } catch (storeErr) {
       console.warn('[AssessmentAttempt] Local answer save warning:', storeErr);
     }
 
     setSaveStatus('SAVING');
 
-    // 3. Debounce server autosave (300ms) to coalesce rapid option toggling
+    // 3. Debounce server autosave (300ms for options, 600ms for descriptive text)
+    const debounceMs = currentQ.question_type === 'DESCRIPTIVE' ? 600 : 300;
     if (pendingDebounceTimersRef.current[currentQ.id]) {
       clearTimeout(pendingDebounceTimersRef.current[currentQ.id]);
     }
 
     pendingDebounceTimersRef.current[currentQ.id] = setTimeout(async () => {
       delete pendingDebounceTimersRef.current[currentQ.id];
-      try {
-        const { data, error: err } = await assessmentService.autosaveAnswer(
-          attempt.id,
-          currentQ.id,
-          selectedOptionId,
-          selectedBoolean,
-          nextRevision
-        );
 
-        if (err) throw err;
+      const maxRetries = 3;
+      let attemptCount = 0;
 
-        if (data?.status === 'EXPIRED' || data?.expired) {
-          // Exam deadline elapsed during autosave
-          if (revisionMapRef.current[currentQ.id] === nextRevision) {
+      while (attemptCount <= maxRetries) {
+        // Monotonic guard: abort if superseded by a newer answer click
+        if (revisionMapRef.current[currentQ.id] !== nextRevision) {
+          return;
+        }
+
+        try {
+          const { data, error: err } = await assessmentService.autosaveAnswer(
+            attempt.id,
+            currentQ.id,
+            selectedOptionId,
+            selectedBoolean,
+            nextRevision,
+            effectiveOptionIds,
+            guestSessionTokenRef.current,
+            textAnswer
+          );
+
+          // Re-check monotonic guard after async roundtrip
+          if (revisionMapRef.current[currentQ.id] !== nextRevision) {
+            return;
+          }
+
+          if (err) throw err;
+
+          if (data?.status === 'EXPIRED' || data?.expired) {
+            // Exam deadline elapsed during autosave
             await markAnswerSyncError(attempt.id, currentQ.id, nextRevision, 'Deadline elapsed');
             setSaveStatus('ERROR');
+            exitFullscreenSafely();
+            executeSubmissionLifecycle('Deadline expired during autosave', true);
+            return;
           }
-          exitFullscreenSafely();
-          executeSubmissionLifecycle('Deadline expired during autosave', true);
-          return;
-        }
 
-        if (data?.stale_rejected) {
-          if (data.current_revision) {
-            revisionMapRef.current[currentQ.id] = Math.max(
-              revisionMapRef.current[currentQ.id] || 0,
-              Number(data.current_revision)
-            );
+          if (data?.status === 'REVISION_CONFLICT' || data?.stale_rejected) {
+            const serverRev = Number(data?.server_revision || data?.current_revision || 0);
+            if (serverRev === nextRevision) {
+              // Server already possesses this exact revision (committed before previous network drop)
+              await markAnswerSynced(attempt.id, currentQ.id, nextRevision);
+              const stillPending = await getPendingAnswers(attempt.id);
+              setSaveStatus(stillPending.length === 0 ? 'SAVED' : 'ERROR');
+              return;
+            } else if (serverRev > nextRevision) {
+              // Server has a newer revision (from subsequent click or session)
+              revisionMapRef.current[currentQ.id] = Math.max(
+                revisionMapRef.current[currentQ.id] || 0,
+                serverRev
+              );
+              await markAnswerSyncError(
+                attempt.id,
+                currentQ.id,
+                nextRevision,
+                'Stale revision rejected by server'
+              );
+              setSaveStatus('ERROR');
+              return;
+            }
           }
-          if (revisionMapRef.current[currentQ.id] === nextRevision) {
-            await markAnswerSyncError(
-              attempt.id,
-              currentQ.id,
-              nextRevision,
-              'Stale revision rejected by server'
-            );
-            setSaveStatus('ERROR');
+
+          if (!data?.success) {
+            throw new Error(data?.message || 'Autosave rejected by server');
           }
-          return;
-        }
 
-        if (!data?.success) {
-          throw new Error(data?.message || 'Autosave rejected by server');
-        }
-
-        // Only mark SYNCED if verified successful and no newer revision was made while request was in-flight
-        if (revisionMapRef.current[currentQ.id] === nextRevision) {
+          // Confirmed successful persistence on server
           await markAnswerSynced(attempt.id, currentQ.id, nextRevision);
+          setAnswerSyncStatusMap((prev) => ({ ...prev, [currentQ.id]: 'SERVER_CONFIRMED' }));
           const stillPending = await getPendingAnswers(attempt.id);
           setSaveStatus(stillPending.length === 0 ? 'SAVED' : 'ERROR');
-        }
-      } catch (err: any) {
-        console.error('Autosave failed:', err);
-        if (revisionMapRef.current[currentQ.id] === nextRevision) {
-          await markAnswerSyncError(attempt.id, currentQ.id, nextRevision, err.message || 'Sync error');
-          setSaveStatus('ERROR');
+          return;
+
+        } catch (err: any) {
+          attemptCount++;
+          console.warn(`[AssessmentAttempt] Autosave attempt ${attemptCount} failed for Q:${currentQ.id} rev:${nextRevision}:`, err);
+
+          if (revisionMapRef.current[currentQ.id] !== nextRevision) {
+            return;
+          }
+
+          if (attemptCount <= maxRetries) {
+            // Bounded exponential backoff with jitter: 1s, 2s, 4s (+ 0-400ms jitter)
+            const backoffMs = Math.min(4000, Math.pow(2, attemptCount - 1) * 1000) + Math.floor(Math.random() * 400);
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          } else {
+            // Retries exhausted
+            await markAnswerSyncError(attempt.id, currentQ.id, nextRevision, err.message || 'Sync error');
+            setAnswerSyncStatusMap((prev) => ({ ...prev, [currentQ.id]: 'SYNC_FAILED' }));
+            setSaveStatus('ERROR');
+          }
         }
       }
-    }, 300);
+    }, debounceMs);
+  };
+
+  const handleDescriptiveTextChange = (text: string) => {
+    handleSelectAnswer(null, null, null, text);
+  };
+
+  // Toggle option selection (supports single-answer radio and multiple-answer checkbox semantics)
+  const handleToggleOption = (optId: string) => {
+    if (!attempt || questions.length === 0 || isTerminated || submissionPhase === 'SUBMITTING' || submissionPhase === 'VERIFYING') return;
+    const currentQ = questions[currentIndex];
+    if (!currentQ) return;
+
+    if (currentQ.answer_mode === 'MULTIPLE') {
+      const activeAns = answersMap[currentQ.id];
+      const existing = (activeAns?.selectedOptionIds && activeAns.selectedOptionIds.length > 0)
+        ? activeAns.selectedOptionIds
+        : (activeAns?.selectedOptionId ? [activeAns.selectedOptionId] : []);
+      const nextIds = existing.includes(optId)
+        ? existing.filter((id) => id !== optId)
+        : [...existing, optId];
+      handleSelectAnswer(nextIds[0] || null, null, nextIds);
+    } else {
+      handleSelectAnswer(optId, null, [optId]);
+    }
   };
 
   // Manual Voluntary Submission
@@ -842,7 +1041,7 @@ export function AssessmentAttempt() {
     if (!attempt || !assessmentId) return;
     setSubmitting(true);
     try {
-      const verify = await assessmentService.getMyAttempt(assessmentId);
+      const verify = await fetchCurrentAttempt(assessmentId, assessment?.access_mode === 'GUEST');
       if (verify.data && verify.data.id === attempt.id && verify.data.status !== 'IN_PROGRESS') {
         setSubmissionPhase('SAVED');
         const remaining = await getPendingAnswers(attempt.id);
@@ -896,6 +1095,7 @@ export function AssessmentAttempt() {
         attempt_id: attempt.id,
         rating: feedbackRating,
         feedback_text: feedbackText.trim() || undefined,
+        session_token: guestSessionTokenRef.current || null,
       });
       if (fbErr) {
         console.warn('Feedback submission notice:', fbErr);
@@ -926,11 +1126,58 @@ export function AssessmentAttempt() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4 text-white">
-        <div className="animate-spin rounded-full h-10 w-10 border-3 border-kits-red border-t-transparent" />
-        <p className="mt-4 text-xs font-semibold text-gray-400 uppercase tracking-widest">
-          Loading Examination Cockpit...
-        </p>
+      <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col justify-between" role="status" aria-busy="true">
+        {/* Top Header Skeleton */}
+        <div className="bg-slate-900/90 border-b border-slate-800 p-4 sticky top-0 z-30 motion-safe:animate-pulse">
+          <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-6 w-28 bg-slate-800 rounded-md" />
+              <div className="h-4 w-36 bg-slate-800 rounded" />
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-24 bg-slate-800 rounded-xl" />
+              <div className="h-9 w-20 bg-red-950 rounded-xl" />
+            </div>
+          </div>
+          <div className="max-w-4xl mx-auto mt-3 h-1.5 bg-slate-800 rounded-full" />
+        </div>
+
+        {/* Center Question Stage Skeleton */}
+        <div className="max-w-3xl mx-auto w-full p-4 sm:p-6 space-y-6 my-auto motion-safe:animate-pulse">
+          <div className="bg-slate-900 rounded-3xl border border-slate-800 p-6 sm:p-8 space-y-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <div className="h-5 w-28 bg-slate-800 rounded-md" />
+              <div className="h-5 w-20 bg-slate-800 rounded-md" />
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <div className="h-4 w-full bg-slate-800 rounded" />
+              <div className="h-4 w-5/6 bg-slate-800 rounded" />
+              <div className="h-4 w-2/3 bg-slate-800 rounded" />
+            </div>
+
+            {/* 4 Options Skeleton */}
+            <div className="space-y-3 pt-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-14 bg-slate-800/80 rounded-2xl flex items-center px-4 gap-3 border border-slate-700/50">
+                  <div className="h-6 w-6 rounded-full bg-slate-700" />
+                  <div className="h-3.5 w-1/2 bg-slate-700 rounded" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Action Bar Skeleton */}
+        <div className="bg-slate-900 border-t border-slate-800 p-4 sticky bottom-0 motion-safe:animate-pulse">
+          <div className="max-w-3xl mx-auto flex items-center justify-between">
+            <div className="h-10 w-24 bg-slate-800 rounded-xl" />
+            <div className="flex gap-2">
+              <div className="h-10 w-28 bg-slate-800 rounded-xl" />
+              <div className="h-10 w-28 bg-red-900 rounded-xl" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -940,20 +1187,53 @@ export function AssessmentAttempt() {
       <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
         <AlertCircle className="w-12 h-12 text-red-500 mb-2" />
         <h2 className="text-lg font-bold text-gray-900">Session Error</h2>
-        <p className="text-xs text-gray-500 mt-1">{error || 'No questions available.'}</p>
-        <button
-          onClick={() => navigate('/assessments')}
-          className="mt-4 px-4 py-2 bg-kits-red text-white text-xs font-semibold rounded-xl"
-        >
-          Return to Assessments
-        </button>
+        <p className="text-xs text-gray-500 mt-1 max-w-md text-center">{error || 'No questions available.'}</p>
+        <div className="flex items-center gap-3 mt-4">
+          <button
+            onClick={() => loadSession()}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition cursor-pointer"
+          >
+            Retry Loading Examination
+          </button>
+          <button
+            onClick={() => navigate('/assessments')}
+            className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold rounded-xl transition cursor-pointer"
+          >
+            Return to Assessments
+          </button>
+        </div>
       </div>
     );
   }
 
   const currentQuestion = questions[currentIndex];
   const currentAnswer = answersMap[currentQuestion?.id];
-  const answeredCount = Object.keys(answersMap).length;
+
+  const candidateName = (
+    attempt?.guest_full_name ||
+    (attempt as any)?.identity_snapshot?.full_name ||
+    profile?.full_name ||
+    user?.user_metadata?.full_name ||
+    'Candidate'
+  ).toUpperCase();
+
+  const candidateRollNo = (
+    attempt?.guest_roll_number ||
+    (attempt as any)?.identity_snapshot?.roll_number ||
+    profile?.roll_number ||
+    'N/A'
+  ).toUpperCase();
+
+  const isQuestionAnswered = (qId: string) => {
+    const ans = answersMap[qId];
+    if (!ans) return false;
+    if (ans.selectedBoolean !== null && ans.selectedBoolean !== undefined) return true;
+    if (ans.selectedOptionIds && ans.selectedOptionIds.length > 0) return true;
+    if (ans.selectedOptionId) return true;
+    if (typeof ans.textAnswer === 'string' && ans.textAnswer.trim().length > 0) return true;
+    return false;
+  };
+  const answeredCount = questions.filter((q) => isQuestionAnswered(q.id)).length;
 
   // Timer Color Classes
   const isTimeCritical = remainingSeconds <= 60;
@@ -962,14 +1242,22 @@ export function AssessmentAttempt() {
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col select-none">
       {/* Top Examination Cockpit Header */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-30 px-4 sm:px-6 py-3 flex items-center justify-between shadow-sm">
-        <div className="flex items-center space-x-3 truncate">
-          <div className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />
-          <h1 className="text-sm sm:text-base font-bold text-gray-900 truncate">{assessment.title}</h1>
+      <header className="bg-white border-b border-gray-200 sticky top-0 z-30 px-2.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between shadow-sm gap-2">
+        <div className="flex items-center space-x-2 sm:space-x-3 truncate min-w-0">
+          <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <div className="truncate">
+            <h1 className="text-xs sm:text-base font-bold text-gray-900 truncate">{assessment.title}</h1>
+            {assessment.conducted_by && (
+              <span className="text-[10px] sm:text-[11px] font-medium text-gray-500 flex items-center gap-1 truncate">
+                <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="truncate">{assessment.conducted_by}</span>
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Center / Right Telemetry */}
-        <div className="flex items-center space-x-3 sm:space-x-6">
+        <div className="flex items-center space-x-1.5 sm:space-x-4 shrink-0">
           {/* Device & Server Answer Synchronization Telemetry */}
           <div className="hidden sm:flex items-center text-xs">
             {saveStatus === 'SAVED' && (
@@ -1001,6 +1289,39 @@ export function AssessmentAttempt() {
             )}
           </div>
 
+          {/* Guest Cross-Device Recovery Code Copy Pill */}
+          {assessment.access_mode === 'GUEST' && guestSessionTokenRef.current && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  if (guestSessionTokenRef.current && navigator.clipboard) {
+                    await navigator.clipboard.writeText(guestSessionTokenRef.current);
+                    setCopiedRecoveryCode(true);
+                    setTimeout(() => setCopiedRecoveryCode(false), 2500);
+                  }
+                } catch {
+                  // Ignore clipboard permission denials cleanly
+                }
+              }}
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100 transition cursor-pointer"
+              title="Copy your Guest Recovery Code to resume on another browser or device if disconnected"
+            >
+              {copiedRecoveryCode ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-emerald-700">Recovery Copied</span>
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Recovery Code</span>
+                  <Copy className="w-3 h-3 text-slate-400" />
+                </>
+              )}
+            </button>
+          )}
+
           {/* Fullscreen Telemetry Status */}
           {isFullscreen ? (
             <span
@@ -1024,7 +1345,7 @@ export function AssessmentAttempt() {
 
           {/* Anti-Cheat Strikes */}
           <div
-            className={`flex items-center space-x-1 px-2.5 py-1 rounded-xl text-xs font-bold ${
+            className={`flex items-center space-x-1 px-1.5 sm:px-2.5 py-1 rounded-xl text-xs font-bold shrink-0 ${
               strikeCount >= 2
                 ? 'bg-red-100 text-red-800 border border-red-300'
                 : strikeCount === 1
@@ -1032,15 +1353,16 @@ export function AssessmentAttempt() {
                 : 'bg-gray-100 text-gray-600'
             }`}
           >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>{strikeCount}/3 Strikes</span>
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xs:inline">{strikeCount}/3 Strikes</span>
+            <span className="xs:hidden">{strikeCount}/3</span>
           </div>
 
           {/* Synchronized Server Countdown Clocks (Part J: Overall & Per-Question Timers) */}
           {/* Synchronized Server Countdown Clock (Single Overall Assessment Timer) */}
           <div className="flex items-center space-x-2">
             <div
-              className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl font-mono text-xs sm:text-sm font-extrabold border shadow-xs transition-colors ${
+              className={`flex items-center space-x-1 sm:space-x-2 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl font-mono text-xs sm:text-sm font-extrabold border shadow-xs transition-colors shrink-0 ${
                 isTimeCritical
                   ? 'bg-red-600 text-white border-red-700 animate-pulse'
                   : isTimeWarning
@@ -1049,7 +1371,7 @@ export function AssessmentAttempt() {
               }`}
               title="Overall Examination Time Remaining"
             >
-              <Clock className="w-4 h-4 text-white" />
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white shrink-0" />
               <span className="text-[10px] uppercase font-sans font-black opacity-80 hidden sm:inline">Time Left:</span>
               <span>{formatClock(remainingSeconds)}</span>
             </div>
@@ -1058,10 +1380,11 @@ export function AssessmentAttempt() {
           {/* Submit Button */}
           <button
             onClick={() => setIsSubmitModalOpen(true)}
-            className="px-3.5 py-1.5 bg-kits-red hover:bg-kits-red/90 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center space-x-1.5"
+            className="px-2.5 sm:px-3.5 py-1.5 bg-kits-red hover:bg-kits-red/90 text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center space-x-1 sm:space-x-1.5 cursor-pointer shrink-0"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">Submit Exam</span>
+            <span className="sm:hidden">Submit</span>
           </button>
         </div>
       </header>
@@ -1155,16 +1478,40 @@ export function AssessmentAttempt() {
         {/* Left Column: Question Card (3 columns) */}
         <div className="lg:col-span-3 space-y-4">
           <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-6 sm:p-8 space-y-6">
-            {/* Question Meta */}
-            <div className="flex justify-between items-center text-xs text-gray-500 border-b border-gray-100 pb-4">
-              <div className="flex items-center space-x-2.5">
-                <span className="font-bold text-gray-900 text-sm">
-                  Question {currentIndex + 1} of {questions.length}
+            {/* Question Meta & Candidate Identity Hierarchy */}
+            <div className="border-b border-gray-100 pb-4 space-y-2.5">
+              <div className="flex justify-between items-center text-xs text-gray-500">
+                <div className="flex items-center space-x-2.5">
+                  <span className="font-bold text-gray-900 text-sm">
+                    Question {currentIndex + 1} of {questions.length}
+                  </span>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                  {currentQuestion.question_type === 'DESCRIPTIVE'
+                    ? `Max Marks: ${currentQuestion.points}`
+                    : `${currentQuestion.points} Points`}
                 </span>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
-                {currentQuestion.points} Points
-              </span>
+
+              {/* Candidate Details Immediately Underneath Question Count */}
+              <div className="bg-slate-50/90 border border-slate-200/90 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-y-1 gap-x-4 text-[11px] sm:text-xs">
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold tracking-wider text-slate-500 uppercase text-[10px] sm:text-[11px]">
+                    CANDIDATE NAME:
+                  </span>
+                  <span className="font-extrabold text-[#003366] font-mono tracking-tight">
+                    {candidateName}
+                  </span>
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold tracking-wider text-slate-500 uppercase text-[10px] sm:text-[11px]">
+                    CANDIDATE REG.NO:
+                  </span>
+                  <span className="font-extrabold text-[#C8102E] font-mono">
+                    {candidateRollNo}
+                  </span>
+                </div>
+              </div>
             </div>
 
             {/* Prompt */}
@@ -1177,11 +1524,15 @@ export function AssessmentAttempt() {
             {currentQuestion.question_type === 'MCQ' && (
               <div className="space-y-3 pt-2">
                 {currentQuestion.options?.map((opt, oIdx) => {
-                  const isSelected = currentAnswer?.selectedOptionId === opt.id;
+                  const optId = opt.id || `opt-${oIdx}`;
+                  const isMultiple = currentQuestion.answer_mode === 'MULTIPLE';
+                  const isSelected = isMultiple
+                    ? Boolean(opt.id && currentAnswer?.selectedOptionIds?.includes(opt.id))
+                    : (Boolean(opt.id && currentAnswer?.selectedOptionId === opt.id) || Boolean(opt.id && currentAnswer?.selectedOptionIds?.includes(opt.id)));
                   return (
                     <label
-                      key={opt.id}
-                      onClick={() => handleSelectAnswer(opt.id, null)}
+                      key={optId}
+                      onClick={() => opt.id && handleToggleOption(opt.id)}
                       className={`flex items-center space-x-3 p-4 rounded-2xl border-2 transition cursor-pointer ${
                         isSelected
                           ? 'bg-kits-red/5 border-kits-red text-gray-900 font-semibold shadow-sm'
@@ -1189,13 +1540,19 @@ export function AssessmentAttempt() {
                       }`}
                     >
                       <div
-                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center font-bold text-xs ${
+                        className={`w-6 h-6 ${
+                          isMultiple ? 'rounded-lg' : 'rounded-full'
+                        } border-2 flex items-center justify-center font-bold text-xs transition-colors ${
                           isSelected
                             ? 'border-kits-red bg-kits-red text-white'
                             : 'border-gray-300 text-gray-500'
                         }`}
                       >
-                        {String.fromCharCode(65 + oIdx)}
+                        {isMultiple && isSelected ? (
+                          <Check className="w-3.5 h-3.5 text-white stroke-[3]" />
+                        ) : (
+                          String.fromCharCode(65 + oIdx)
+                        )}
                       </div>
                       <span className="text-sm flex-1">{opt.option_text}</span>
                     </label>
@@ -1232,6 +1589,28 @@ export function AssessmentAttempt() {
               </div>
             )}
 
+            {/* Descriptive Answer Textarea */}
+            {currentQuestion.question_type === 'DESCRIPTIVE' && (
+              <div className="space-y-3 pt-3">
+                <div className="flex items-center justify-between text-xs text-slate-500 font-medium px-1">
+                  <span>Enter your descriptive answer below:</span>
+                  <span>{currentAnswer?.textAnswer ? `${currentAnswer.textAnswer.length} characters` : '0 characters'}</span>
+                </div>
+                <textarea
+                  value={currentAnswer?.textAnswer || ''}
+                  onChange={(e) => handleDescriptiveTextChange(e.target.value)}
+                  placeholder="Type your detailed answer here..."
+                  rows={8}
+                  className="w-full p-4 rounded-xl border-2 border-slate-200 focus:border-kits-red focus:ring-2 focus:ring-kits-red/20 outline-none text-slate-900 text-sm leading-relaxed resize-y transition font-sans"
+                  disabled={submitting}
+                />
+                <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                  <span>Answers are autosaved automatically.</span>
+                  <span>Text answers only (no file uploads or formatting).</span>
+                </div>
+              </div>
+            )}
+
             {/* Navigation Buttons */}
             <div className="flex justify-between items-center pt-6 border-t border-gray-100">
               <button
@@ -1262,30 +1641,73 @@ export function AssessmentAttempt() {
               <h3 className="text-xs font-bold uppercase tracking-wider text-gray-600">
                 Question Palette
               </h3>
-              <span className="text-xs font-bold text-kits-red">
-                {answeredCount} / {questions.length} Answered
-              </span>
+              <div className="text-right">
+                <span className="text-xs font-bold text-kits-red block">
+                  {answeredCount} / {questions.length} Answered
+                </span>
+                {questions.some((q) => isQuestionAnswered(q.id) && answerSyncStatusMap[q.id] && answerSyncStatusMap[q.id] !== 'SERVER_CONFIRMED' && answerSyncStatusMap[q.id] !== 'SYNCED') && (
+                  <span className="text-[10px] font-semibold text-amber-600 block">
+                    Sync in progress...
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Candidate Identity Details Underneath Palette Count */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1 text-[11px]">
+              <div>
+                <span className="text-slate-500 font-bold uppercase block text-[10px]">
+                  CANDIDATE NAME:
+                </span>
+                <span className="font-extrabold text-[#003366] font-mono block truncate">
+                  {candidateName}
+                </span>
+              </div>
+              <div className="pt-1 border-t border-slate-200/60">
+                <span className="text-slate-500 font-bold uppercase block text-[10px]">
+                  CANDIDATE REG.NO:
+                </span>
+                <span className="font-extrabold text-[#C8102E] font-mono block">
+                  {candidateRollNo}
+                </span>
+              </div>
             </div>
 
             {/* Grid of question buttons */}
             <div className="grid grid-cols-5 gap-2 max-h-72 overflow-y-auto p-1">
               {questions.map((q, idx) => {
-                const isAnswered = Boolean(answersMap[q.id]);
+                const isAnswered = isQuestionAnswered(q.id);
+                const syncState = answerSyncStatusMap[q.id];
+                const isConfirmed = isAnswered && (syncState === 'SERVER_CONFIRMED' || syncState === 'SYNCED' || (!syncState && saveStatus === 'SAVED'));
                 const isCurrent = currentIndex === idx;
 
                 return (
                   <button
                     key={q.id}
                     onClick={() => setCurrentIndex(idx)}
-                    className={`h-9 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center border ${
+                    className={`h-9 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center border relative ${
                       isCurrent
                         ? 'border-kits-red bg-kits-red text-white shadow-sm ring-2 ring-kits-red/20'
-                        : isAnswered
+                        : isConfirmed
                         ? 'border-gray-900 bg-gray-900 text-white'
+                        : isAnswered
+                        ? 'border-amber-400 bg-amber-50 text-amber-900 ring-1 ring-amber-300'
                         : 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100'
                     }`}
+                    title={
+                      isCurrent
+                        ? `Question ${idx + 1} (Current)`
+                        : isConfirmed
+                        ? `Question ${idx + 1}: Confirmed on Server`
+                        : isAnswered
+                        ? `Question ${idx + 1}: Saved on device (Awaiting sync)`
+                        : `Question ${idx + 1}: Unattempted`
+                    }
                   >
                     {idx + 1}
+                    {isAnswered && !isConfirmed && (
+                      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                    )}
                   </button>
                 );
               })}
@@ -1299,7 +1721,11 @@ export function AssessmentAttempt() {
               </div>
               <div className="flex items-center space-x-2">
                 <span className="w-3 h-3 rounded-full bg-gray-900" />
-                <span>Answered</span>
+                <span>Answered & Confirmed</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <span className="w-3 h-3 rounded-full bg-amber-100 border border-amber-400" />
+                <span>Saved on Device (Syncing)</span>
               </div>
               <div className="flex items-center space-x-2">
                 <span className="w-3 h-3 rounded-full bg-gray-100 border border-gray-300" />
@@ -1352,6 +1778,12 @@ export function AssessmentAttempt() {
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-4">
             <h3 className="text-lg font-bold text-gray-900">Submit Your Examination?</h3>
+            {assessment.conducted_by && (
+              <div className="flex items-center gap-2 p-2.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-700">
+                <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
+                <span className="font-semibold truncate">Conducted by: {assessment.conducted_by}</span>
+              </div>
+            )}
             <p className="text-xs text-gray-600">
               You have answered <strong>{answeredCount}</strong> out of{' '}
               <strong>{questions.length}</strong> questions.

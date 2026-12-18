@@ -4,12 +4,12 @@ import { AdminSidebar } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
 import { ScrollProgressBar } from '../ui/ScrollProgressBar';
 import { LoadingState } from '../ui/LoadingState';
+import { forceResetScrollLock } from '@kits-eos/shared/src/utils/scrollLock';
 import {
-  forceResetScrollLock,
   applyNavigationScrollPolicy,
   saveScrollPosition,
-  CookieConsentBanner,
-} from '@kits-eos/shared';
+} from '@kits-eos/shared/src/utils/scrollRestoration';
+import { CookieConsentBanner } from '@kits-eos/shared/src/components/CookieConsentBanner';
 
 export function AdminLayout() {
   const location = useLocation();
@@ -69,7 +69,7 @@ export function AdminLayout() {
         {/* Responsive Content Container */}
         <main 
           key={location.pathname}
-          className="flex-1 px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-16 max-w-7xl w-full mx-auto space-y-6 page-enter"
+          className="flex-1 px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-16 max-w-7xl w-full mx-auto space-y-6 page-enter min-w-0 overflow-x-clip"
         >
           <Suspense fallback={<LoadingState message="Loading operational module..." />}>
             <Outlet />

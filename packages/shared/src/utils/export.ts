@@ -6,8 +6,61 @@ export {
   REGISTRATION_REPORT_HEADERS,
   REGISTRATION_ROSTER_HEADERS,
   COORDINATOR_OVERALL_REPORT_HEADERS,
+  TEAM_REGISTRATION_SUMMARY_HEADERS,
+  COMPLETE_TEAM_MEMBER_HEADERS,
 } from './excelExport';
 export type { ExcelExportOptions, ExcelExportSection } from './excelExport';
+
+export interface CSVExportOptions {
+  filename: string;
+  headers: string[];
+  rows: (string | number | boolean | null | undefined)[][];
+}
+
+function formatCsvValue(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  const raw = String(value);
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+export function buildCsvContent(
+  headers: string[],
+  rows: (string | number | boolean | null | undefined)[][]
+): string {
+  const headerLine = headers.map(formatCsvValue).join(',');
+  const dataLines = rows.map((row) => row.map(formatCsvValue).join(','));
+  return '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
+}
+
+export function exportToCSV(options: CSVExportOptions): void {
+  const { filename, headers, rows } = options;
+  if (!rows || rows.length === 0) {
+    throw new Error('No records available to export.');
+  }
+
+  const csvContent = buildCsvContent(headers, rows);
+  const rawFilename = filename.trim();
+  const finalFilename = rawFilename.toLowerCase().endsWith('.csv')
+    ? rawFilename
+    : `${rawFilename.replace(/\.xlsx$/i, '')}.csv`;
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = finalFilename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    setTimeout(() => {
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    }, 300);
+  }
+}
 
 export interface PNGExportOptions {
   filename: string;

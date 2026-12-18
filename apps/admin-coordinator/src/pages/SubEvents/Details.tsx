@@ -522,8 +522,10 @@ export function SubEventDetails() {
             </div>
             {subEvent.participation_type !== 'SOLO' && (
               <div className="flex justify-between py-1 border-b border-gray-50">
-                <span className="text-gray-500 font-bold uppercase text-[10px]">Max Team Size:</span>
-                <span className="font-extrabold text-gray-900">{subEvent.max_team_size} Members</span>
+                <span className="text-gray-500 font-bold uppercase text-[10px]">Team Size:</span>
+                <span className="font-extrabold text-gray-900">
+                  {Math.max(2, Number(subEvent.min_team_size || 2))}–{Math.max(2, Number(subEvent.max_team_size || 4))} Members
+                </span>
               </div>
             )}
             {subEvent.is_free ? (

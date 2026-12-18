@@ -23,7 +23,7 @@ export function resolveAppVersion(projectRoot?: string): VersionInfo {
     throw new Error(`[VersionPlugin] Authoritative root package.json not found at: ${rootPackageJsonPath}`);
   }
 
-  let rootVersion = '3.0.0';
+  let rootVersion = '5.8.0';
   try {
     const rootPkg = JSON.parse(fs.readFileSync(rootPackageJsonPath, 'utf-8'));
     if (rootPkg.version && typeof rootPkg.version === 'string') {

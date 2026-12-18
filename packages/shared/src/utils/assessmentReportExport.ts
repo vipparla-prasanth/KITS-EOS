@@ -70,9 +70,20 @@ export function generateStudentPerformanceCsv(report: AssessmentReportData): str
 
   const rows: string[] = [];
 
-  // Deterministic ordering: Rank ASC, then roll number ASC
+  // Deterministic ordering: Score DESC (highest first), then Rank ASC, then response time ASC, then roll number ASC
   const sortedStudents = [...(report.students || [])].sort((a, b) => {
-    if (a.rank !== b.rank) return a.rank - b.rank;
+    const rawA = (a as any).academic_score ?? (a as any).score;
+    const rawB = (b as any).academic_score ?? (b as any).score;
+    const scoreA = typeof rawA === 'number' && !isNaN(rawA) ? rawA : Number(rawA) || 0;
+    const scoreB = typeof rawB === 'number' && !isNaN(rawB) ? rawB : Number(rawB) || 0;
+    if (Math.abs(scoreB - scoreA) > 1e-6) return scoreB - scoreA;
+
+    if (a.rank && b.rank && a.rank !== b.rank) return a.rank - b.rank;
+
+    const timeA = Number(a.total_response_time_seconds || 0);
+    const timeB = Number(b.total_response_time_seconds || 0);
+    if (Math.abs(timeA - timeB) > 1e-4) return timeA - timeB;
+
     return (a.roll_number || '').localeCompare(b.roll_number || '');
   });
 
@@ -622,19 +633,35 @@ export function generateLeaderboardCsv(
     'Rank',
     'Tied',
     'Candidate Name',
+    'Roll Number',
     'Total Score',
     'Question Points',
     'Proctoring Strikes',
   ];
 
+  // Authoritative sort: Highest score -> Lowest score with tie-breaker
+  const sortedEntries = [...entries].sort((a, b) => {
+    const rawA = a.score ?? a.total_score ?? a.question_score ?? 0;
+    const rawB = b.score ?? b.total_score ?? b.question_score ?? 0;
+    const scoreA = typeof rawA === 'number' && !isNaN(rawA) ? rawA : Number(rawA) || 0;
+    const scoreB = typeof rawB === 'number' && !isNaN(rawB) ? rawB : Number(rawB) || 0;
+    if (Math.abs(scoreB - scoreA) > 1e-6) return scoreB - scoreA;
+    if (a.rank && b.rank && a.rank !== b.rank) return (a.rank || 0) - (b.rank || 0);
+    const timeA = Number(a.total_response_time_seconds || 0);
+    const timeB = Number(b.total_response_time_seconds || 0);
+    if (Math.abs(timeA - timeB) > 1e-4) return timeA - timeB;
+    return (a.roll_number || '').localeCompare(b.roll_number || '');
+  });
+
   const rows: string[] = [];
 
-  entries.forEach((e) => {
+  sortedEntries.forEach((e) => {
     const isTied = (e as any).is_tied ? 'YES' : 'NO';
     rows.push([
       sanitizeCsvCell(e.rank),
       sanitizeCsvCell(isTied),
       sanitizeCsvCell(e.student_name),
+      sanitizeCsvCell(e.roll_number || 'N/A'),
       sanitizeCsvCell(e.score ?? e.total_score ?? 0),
       sanitizeCsvCell(e.question_score ?? e.score ?? 0),
       sanitizeCsvCell(e.strike_count ?? 0),

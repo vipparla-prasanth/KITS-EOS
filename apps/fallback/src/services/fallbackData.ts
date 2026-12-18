@@ -90,21 +90,64 @@ export async function fetchSubEventsForCategory(categoryId: string): Promise<Sub
 }
 
 /**
- * Fetches all sub-events under an event by joining categories.
+ * Fetches all sub-events under an event in 2 queries total (eliminating N+1 category waterfall).
  */
 export async function fetchAllSubEventsForEvent(eventId: string): Promise<{ category: CategoryItem; subEvents: SubEventItem[] }[]> {
   const categories = await fetchCategoriesForEvent(eventId);
-  const result: { category: CategoryItem; subEvents: SubEventItem[] }[] = [];
+  if (categories.length === 0) return [];
 
-  for (const cat of categories) {
-    const subEvents = await fetchSubEventsForCategory(cat.id);
-    result.push({
+  const categoryIds = categories.map((c) => c.id);
+  try {
+    const { data, error } = await supabase
+      .from('sub_events')
+      .select(`
+        id,
+        category_id,
+        name,
+        description,
+        rules,
+        banner_path,
+        start_time,
+        end_time,
+        venue,
+        participation_type,
+        max_team_size,
+        fee_amount_solo,
+        fee_amount_team,
+        payment_instructions,
+        status,
+        created_at
+      `)
+      .in('category_id', categoryIds)
+      .eq('status', 'ACTIVE')
+      .order('name', { ascending: true });
+
+    if (error) {
+      console.warn('Notice batch-fetching sub-events, falling back to parallel category fetch:', error.message);
+      const parallel = await Promise.all(
+        categories.map(async (cat) => ({
+          category: cat,
+          subEvents: await fetchSubEventsForCategory(cat.id),
+        }))
+      );
+      return parallel;
+    }
+
+    const grouped = new Map<string, SubEventItem[]>();
+    for (const sub of (data || []) as SubEventItem[]) {
+      const list = grouped.get(sub.category_id) || [];
+      list.push(sub);
+      grouped.set(sub.category_id, list);
+    }
+
+    return categories.map((cat) => ({
       category: cat,
-      subEvents,
-    });
+      subEvents: grouped.get(cat.id) || [],
+    }));
+  } catch (err) {
+    console.error('Unexpected error batch-fetching sub-events:', err);
+    return categories.map((cat) => ({ category: cat, subEvents: [] }));
   }
-
-  return result;
 }
 
 /**

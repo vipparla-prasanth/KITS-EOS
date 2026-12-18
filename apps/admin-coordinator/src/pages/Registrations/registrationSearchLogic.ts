@@ -92,19 +92,23 @@ export function matchRegistration(
   if (attendanceFilter === 'ATTENDED' && !hasRegistrationAttended(reg)) return false;
   if (attendanceFilter === 'NOT_ATTENDED' && hasRegistrationAttended(reg)) return false;
 
-  // 7. Section Filter
+  // 7. Section Filter (match any team member's section)
   if (sectionFilter && sectionFilter !== 'ALL') {
+    const allMemberSections = (members.length > 0 ? members : [leaderMember]).map(
+      (m: any) => resolveMemberDetails(m, reg).section || ''
+    );
     if (sectionFilter === 'UNASSIGNED') {
-      if (leaderDetails.section) return false;
+      if (!allMemberSections.some((sec) => !sec)) return false;
     } else if (sectionFilter === 'OTHER') {
       if (
-        !leaderDetails.section ||
-        ['A', 'B', 'C', 'D', 'E', 'F'].includes(leaderDetails.section.toUpperCase())
+        !allMemberSections.some(
+          (sec) => sec && !['A', 'B', 'C', 'D', 'E', 'F'].includes(sec.toUpperCase())
+        )
       ) {
         return false;
       }
     } else {
-      if (leaderDetails.section !== sectionFilter) return false;
+      if (!allMemberSections.some((sec) => sec.toUpperCase() === sectionFilter.toUpperCase())) return false;
     }
   }
 
@@ -145,6 +149,7 @@ export function matchRegistration(
         (mDetails.email || '').toLowerCase().includes(q) ||
         (mDetails.phone ? mDetails.phone.toLowerCase().includes(q) : false) ||
         (mDetails.department || '').toLowerCase().includes(q) ||
+        (mDetails.section ? mDetails.section.toLowerCase().includes(q) : false) ||
         (mDetails.college || '').toLowerCase().includes(q) ||
         (mDetails.manualToken || '').toLowerCase().includes(q)
       );

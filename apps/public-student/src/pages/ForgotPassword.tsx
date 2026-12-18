@@ -60,8 +60,8 @@ export function ForgotPassword() {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
       setErrorNotice({
-        title: 'Well, that didn’t work.',
-        message: 'The password rescue mission failed. Try again in a moment.',
+        title: 'Email Required',
+        message: 'Please enter the email address associated with your student account.',
       });
       return;
     }
@@ -85,8 +85,8 @@ export function ForgotPassword() {
 
         if (isRateLimit) {
           setErrorNotice({
-            title: 'Slow down.',
-            message: 'You just asked. Give the inbox a second.',
+            title: 'Please Wait Before Retrying',
+            message: 'A password reset request was recently sent. Please wait 60 seconds before requesting another link.',
           });
           startCooldown(60);
           setIsSubmitting(false);
@@ -140,10 +140,10 @@ export function ForgotPassword() {
                 <CheckCircle2 className="h-5 w-5" />
               </div>
               <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-                Check your inbox.
+                Check Your Inbox
               </h1>
               <p className="text-xs text-gray-600 leading-relaxed font-medium">
-                If an account exists with this email, we&apos;ve sent a reset link. Your password has been reported missing.
+                If an account is registered with this email address, a password reset link has been sent. Please check your inbox and spam folder.
               </p>
             </div>
 
@@ -151,10 +151,10 @@ export function ForgotPassword() {
               <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-xl text-xs space-y-1">
                 <div className="flex items-center gap-1.5 font-bold text-gray-800">
                   <Clock className="h-3.5 w-3.5 text-gray-500 shrink-0" />
-                  <span>Slow down.</span>
+                  <span>Resend Cooldown Active</span>
                 </div>
-                <p className="text-gray-500">You just asked. Give the inbox a second.</p>
-                <p className="text-[11px] font-semibold text-gray-400">Try again in {cooldownRemaining}s.</p>
+                <p className="text-gray-500">Please wait before requesting another password reset email.</p>
+                <p className="text-[11px] font-semibold text-gray-400">Available again in {cooldownRemaining}s.</p>
               </div>
             )}
 
@@ -185,10 +185,10 @@ export function ForgotPassword() {
                 Student Portal
               </span>
               <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-                Forgot your password?
+                Reset Your Password
               </h1>
               <p className="text-gray-500 text-xs mt-1 leading-relaxed font-medium">
-                Forgot it already? Classic.
+                Enter your registered student email address to receive a secure password reset link.
               </p>
             </div>
 
@@ -229,7 +229,7 @@ export function ForgotPassword() {
                 ) : cooldownRemaining > 0 ? (
                   <span>Try again in {cooldownRemaining}s.</span>
                 ) : (
-                  <span>RESCUE MY ACCOUNT</span>
+                  <span>SEND RESET LINK</span>
                 )}
               </button>
             </form>

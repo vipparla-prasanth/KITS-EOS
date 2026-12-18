@@ -3,7 +3,8 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getCoordinatorSessionToken, clearCoordinatorSession } from '../utils/coordinatorSession';
 import { supabase } from '@kits-eos/shared/src/api/client';
-import { isSessionValid, SessionExpiryNotice } from '@kits-eos/shared';
+import { isSessionValid } from '@kits-eos/shared/src/utils/sessionLifecycle';
+import { SessionExpiryNotice } from '@kits-eos/shared/src/components/SessionExpiryNotice';
 
 export function PaymentManagerProtectedRoute() {
   const { user, role, status, isAllowlisted, authState, profileState } = useAuth();

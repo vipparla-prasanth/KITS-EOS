@@ -59,7 +59,7 @@ export function TeamDigitalIdCard(props: TeamDigitalIdCardProps) {
     manualToken,
     qrPayload,
     hideActions = false,
-    academicYear = '2025-26',
+    academicYear = '2026 - 2027',
   } = props;
 
   const cardId = `team-digital-id-card-${registrationId.slice(0, 8)}`;

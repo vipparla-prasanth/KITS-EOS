@@ -47,3 +47,12 @@ qa_runtime_env.json
 .playwright-mcp/
 *.tsbuildinfo
 scratch_test_card.pdf
+
+
+# Load Testing Artifacts
+tests/load/.env.loadtest
+tests/load/reports/*
+!tests/load/reports/.gitkeep
+tests/load/data/*
+!tests/load/data/.gitkeep
+!tests/load/.env.loadtest.example

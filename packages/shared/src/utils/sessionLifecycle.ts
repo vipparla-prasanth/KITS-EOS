@@ -51,9 +51,9 @@ let isInitialized = false;
 
 // Synchronously capture window URL parameters at module evaluation time
 // GoTrueClient clears window.location.hash asynchronously, so we must capture tokens early.
-const initialHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
-const initialSearch = typeof window !== 'undefined' ? (window.location.search || '') : '';
-const initialPath = typeof window !== 'undefined' ? (window.location.pathname || '') : '';
+const initialHash = typeof window !== 'undefined' ? (window.location?.hash || '') : '';
+const initialSearch = typeof window !== 'undefined' ? (window.location?.search || '') : '';
+const initialPath = typeof window !== 'undefined' ? (window.location?.pathname || '') : '';
 const initialHasOAuthTokens = Boolean(
   initialHash.includes('access_token=') ||
   initialHash.includes('refresh_token=') ||

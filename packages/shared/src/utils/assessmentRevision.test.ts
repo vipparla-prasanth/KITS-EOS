@@ -54,7 +54,7 @@ export function validateRevisionForPublish(revision: {
       return { valid: false, error: `Question ${qNum} text cannot be empty` };
     }
 
-    if (!['MCQ', 'TRUE_FALSE'].includes(q.question_type)) {
+    if (!['MCQ', 'TRUE_FALSE', 'DESCRIPTIVE'].includes(q.question_type)) {
       return { valid: false, error: `Question ${qNum} has invalid type: ${q.question_type}` };
     }
 
@@ -79,16 +79,27 @@ export function validateRevisionForPublish(revision: {
         if (opt.is_correct) correctCount++;
       }
 
-      if (correctCount !== 1) {
-        return {
-          valid: false,
-          error: `MCQ Question ${qNum} must have exactly one correct option marked (found ${correctCount})`,
-        };
+      if (q.answer_mode === 'MULTIPLE') {
+        if (correctCount < 2) {
+          return {
+            valid: false,
+            error: `Multiple-answer MCQ Question ${qNum} must have at least two correct options marked (found ${correctCount})`,
+          };
+        }
+      } else {
+        if (correctCount !== 1) {
+          return {
+            valid: false,
+            error: `MCQ Question ${qNum} must have exactly one correct option marked (found ${correctCount})`,
+          };
+        }
       }
     } else if (q.question_type === 'TRUE_FALSE') {
       if (q.correct_boolean === null || q.correct_boolean === undefined || typeof q.correct_boolean !== 'boolean') {
         return { valid: false, error: `True/False Question ${qNum} requires a boolean correct answer` };
       }
+    } else if (q.question_type === 'DESCRIPTIVE') {
+      // Descriptive questions require no options and no answer key
     }
   }
 
@@ -434,5 +445,156 @@ describe('Assessment Revision and Republish Workflow', () => {
     });
     expect(res.valid).toBe(false);
     expect(res.error).toContain('closing time must be strictly after');
+  });
+
+  it('10. Successfully validates multiple-answer MCQ with 2 or more correct options', () => {
+    const multiAnswerQ: AssessmentRevisionQuestionData[] = [
+      {
+        question_text: 'Select the primary cloud providers:',
+        question_type: 'MCQ',
+        answer_mode: 'MULTIPLE',
+        points: 5,
+        sort_order: 1,
+        options: [
+          { id: '1', option_text: 'AWS', sort_order: 0, is_correct: true },
+          { id: '2', option_text: 'GCP', sort_order: 1, is_correct: true },
+          { id: '3', option_text: 'MS Paint', sort_order: 2, is_correct: false },
+          { id: '4', option_text: 'Azure', sort_order: 3, is_correct: true },
+        ],
+      },
+    ];
+
+    const res = validateRevisionForPublish({
+      title: 'Cloud Exam',
+      duration_minutes: 30,
+      start_time: '2026-10-18T10:00:00Z',
+      end_time: '2026-10-18T12:00:00Z',
+      passing_percentage: 40,
+      questions_data: multiAnswerQ,
+      active_attempts_count: 0,
+    });
+    expect(res.valid).toBe(true);
+    expect(res.error).toBeUndefined();
+  });
+
+  it('11. Rejects multiple-answer MCQ with fewer than 2 correct options marked', () => {
+    const invalidMultiQ: AssessmentRevisionQuestionData[] = [
+      {
+        question_text: 'Select all primes:',
+        question_type: 'MCQ',
+        answer_mode: 'MULTIPLE',
+        points: 5,
+        sort_order: 1,
+        options: [
+          { id: '1', option_text: '2', sort_order: 0, is_correct: true },
+          { id: '2', option_text: '4', sort_order: 1, is_correct: false },
+          { id: '3', option_text: '6', sort_order: 2, is_correct: false },
+        ],
+      },
+    ];
+
+    const res = validateRevisionForPublish({
+      title: 'Math Exam',
+      duration_minutes: 30,
+      start_time: '2026-10-18T10:00:00Z',
+      end_time: '2026-10-18T12:00:00Z',
+      passing_percentage: 40,
+      questions_data: invalidMultiQ,
+      active_attempts_count: 0,
+    });
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('must have at least two correct options marked');
+  });
+
+  it('12. Rejects single-answer MCQ with more than 1 correct option marked', () => {
+    const invalidSingleQ: AssessmentRevisionQuestionData[] = [
+      {
+        question_text: 'Select the capital of France:',
+        question_type: 'MCQ',
+        answer_mode: 'SINGLE',
+        points: 5,
+        sort_order: 1,
+        options: [
+          { id: '1', option_text: 'Paris', sort_order: 0, is_correct: true },
+          { id: '2', option_text: 'Lyon', sort_order: 1, is_correct: true },
+          { id: '3', option_text: 'Marseille', sort_order: 2, is_correct: false },
+        ],
+      },
+    ];
+
+    const res = validateRevisionForPublish({
+      title: 'Geography Exam',
+      duration_minutes: 30,
+      start_time: '2026-10-18T10:00:00Z',
+      end_time: '2026-10-18T12:00:00Z',
+      passing_percentage: 40,
+      questions_data: invalidSingleQ,
+      active_attempts_count: 0,
+    });
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('must have exactly one correct option marked');
+  });
+
+  it('13. Accepts DESCRIPTIVE questions in revision without requiring options or answer keys', () => {
+    const descriptiveQ: AssessmentRevisionQuestionData[] = [
+      {
+        question_text: 'Explain the working of an instruction pipeline and potential hazards.',
+        question_type: 'DESCRIPTIVE',
+        points: 10,
+        sort_order: 1,
+      },
+    ];
+
+    const res = validateRevisionForPublish({
+      title: 'Computer Architecture Exam',
+      duration_minutes: 60,
+      start_time: '2026-10-18T10:00:00Z',
+      end_time: '2026-10-18T12:00:00Z',
+      passing_percentage: 40,
+      questions_data: descriptiveQ,
+      active_attempts_count: 0,
+    });
+    expect(res.valid).toBe(true);
+  });
+
+  it('14. Validates hybrid assessments containing MCQ, TRUE_FALSE, and DESCRIPTIVE questions', () => {
+    const hybridQuestions: AssessmentRevisionQuestionData[] = [
+      {
+        question_text: 'What is the base of hexadecimal numbers?',
+        question_type: 'MCQ',
+        answer_mode: 'SINGLE',
+        points: 2,
+        sort_order: 1,
+        options: [
+          { id: '1', option_text: '2', sort_order: 0, is_correct: false },
+          { id: '2', option_text: '8', sort_order: 1, is_correct: false },
+          { id: '3', option_text: '16', sort_order: 2, is_correct: true },
+        ],
+      },
+      {
+        question_text: 'RAM is non-volatile memory.',
+        question_type: 'TRUE_FALSE',
+        points: 2,
+        sort_order: 2,
+        correct_boolean: false,
+      },
+      {
+        question_text: 'Describe virtual memory and paging in detail.',
+        question_type: 'DESCRIPTIVE',
+        points: 10,
+        sort_order: 3,
+      },
+    ];
+
+    const res = validateRevisionForPublish({
+      title: 'Hardware & OS Final',
+      duration_minutes: 90,
+      start_time: '2026-10-18T10:00:00Z',
+      end_time: '2026-10-18T12:00:00Z',
+      passing_percentage: 50,
+      questions_data: hybridQuestions,
+      active_attempts_count: 0,
+    });
+    expect(res.valid).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { useScrollLock } from '@kits-eos/shared';
+import { useScrollLock } from '@kits-eos/shared/src/utils/scrollLock';
 import { supabase } from '@kits-eos/shared/src/api/client';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -22,7 +22,8 @@ import {
   ShieldCheck,
   UserX,
   Store,
-  GraduationCap
+  GraduationCap,
+  Images
 } from 'lucide-react';
 import { LogoutConfirmationModal } from '../ui/LogoutConfirmationModal';
 
@@ -33,8 +34,9 @@ const navSections = [
     items: [
       { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
       { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
-      { name: 'Assessments', path: '/admin/assessments', icon: GraduationCap },
+      { name: 'KITSA-EVALIX Assessments', path: '/admin/assessments', icon: GraduationCap },
       { name: 'Events', path: '/admin/events', icon: Calendar },
+      { name: 'Gallery', path: '/admin/gallery', icon: Images },
       { name: 'Manage Stalls', path: '/admin/stalls', icon: Store },
       { name: 'Coordinators', path: '/admin/coordinators', icon: UserCog },
       { name: 'Registrations', path: '/admin/registrations', icon: ClipboardList },
@@ -144,10 +146,13 @@ export function AdminSidebar({ isOpen = false, onClose }: AdminSidebarProps) {
             className="h-9 w-9 sm:h-10 sm:w-10 object-contain shrink-0"
           />
           <div>
-            <h1 className="text-lg sm:text-xl font-black text-gray-900 tracking-tight leading-none">
-              <span className="text-kits-red">KITS</span>
-              <span className="text-kits-blue">-EOS</span>
-            </h1>
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-lg sm:text-xl font-black text-gray-900 tracking-tight leading-none">
+                <span className="text-kits-red">KITS</span>
+                <span className="text-kits-blue">-EOS</span>
+              </h1>
+              <span className="text-[9px] font-mono font-bold text-gray-400 bg-gray-100 px-1 py-0.5 rounded">v5.8.0</span>
+            </div>
             <p className="text-[10px] text-gray-500 font-extrabold uppercase mt-1 tracking-wider">
               ADMIN PORTAL
             </p>
@@ -220,20 +225,35 @@ export function AdminSidebar({ isOpen = false, onClose }: AdminSidebarProps) {
           ACCOUNT
         </div>
 
-        {/* Administrator Profile Card */}
-        <div className="p-2.5 bg-white border border-gray-200/80 rounded-2xl shadow-2xs space-y-1">
+        {/* Administrator Profile & My Account Link */}
+        <NavLink
+          to="/admin/account"
+          onClick={isMobile ? onClose : undefined}
+          className={({ isActive }) =>
+            `block p-2.5 border rounded-2xl shadow-2xs transition ${
+              isActive
+                ? 'bg-red-50/60 border-kits-red/40'
+                : 'bg-white border-gray-200/80 hover:border-kits-blue/40 hover:bg-blue-50/30'
+            }`
+          }
+        >
           <div className="flex items-center gap-2">
             <div className="h-7 w-7 rounded-lg bg-blue-50 text-kits-blue flex items-center justify-center shrink-0">
               <User className="h-3.5 w-3.5" />
             </div>
             <div className="min-w-0 flex-1">
-              <span className="text-[11px] font-black text-gray-900 block truncate">Administrator</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-black text-gray-900 block truncate">My Account</span>
+                <span className="text-[9px] font-bold uppercase tracking-wider text-kits-blue shrink-0">
+                  Admin
+                </span>
+              </div>
               <span className="text-[10px] font-bold text-gray-500 block truncate overflow-wrap-anywhere">
                 {user?.email || 'admin@kitsakshar.edu.in'}
               </span>
             </div>
           </div>
-        </div>
+        </NavLink>
 
         {/* Mobile / Tablet Sign Out Action Button */}
         {isMobile && (

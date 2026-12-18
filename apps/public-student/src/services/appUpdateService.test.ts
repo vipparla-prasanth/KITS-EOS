@@ -142,8 +142,8 @@ describe('App Update Service', () => {
       expect(isNewerVersionAvailable('0.0.0', '3.0.0')).toBe(true);
     });
 
-    it('getClientVersion returns default 3.0.0 in test environment', () => {
-      expect(getClientVersion()).toBe('3.0.0');
+    it('getClientVersion returns default 5.8.0 in test environment', () => {
+      expect(getClientVersion()).toBe('5.8.0');
     });
   });
 
@@ -371,7 +371,7 @@ describe('App Update Service', () => {
         ok: true,
         status: 200,
         headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({ version: '3.1.0', buildId: 'new-prod-build-999' }),
+        json: async () => ({ version: '5.9.0', buildId: 'new-prod-build-999' }),
       } as Response);
 
       const state = await checkForAppUpdate();
@@ -398,7 +398,7 @@ describe('App Update Service', () => {
         ok: true,
         status: 200,
         headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({ version: '3.1.0', buildId: 'recovered-build-105' }),
+        json: async () => ({ version: '5.9.0', buildId: 'recovered-build-105' }),
       } as Response);
 
       const successState = await checkForAppUpdate();
@@ -415,7 +415,7 @@ describe('App Update Service', () => {
         ok: true,
         status: 200,
         headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({ version: '3.1.0', buildId: 'build-101' }),
+        json: async () => ({ version: '5.9.0', buildId: 'build-101' }),
       } as Response);
 
       const state = await checkForAppUpdate();
@@ -444,7 +444,7 @@ describe('App Update Service', () => {
         ok: true,
         status: 200,
         headers: new Headers({ 'content-type': 'application/json' }),
-        json: async () => ({ version: '3.2.0', buildId: 'visibility-build-888' }),
+        json: async () => ({ version: '5.9.0', buildId: 'visibility-build-888' }),
       } as Response);
 
       Object.defineProperty(document, 'visibilityState', {

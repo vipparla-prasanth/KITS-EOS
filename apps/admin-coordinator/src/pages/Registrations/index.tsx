@@ -24,6 +24,7 @@ import {
   ExternalLink,
   Paperclip,
   FileSpreadsheet,
+  Download,
   Trash2,
   AlertTriangle,
   AlertOctagon,
@@ -42,10 +43,13 @@ import {
 import { DigitalIdCardModal } from '../../components/credentials/DigitalIdCardModal';
 import { DownloadButton } from '../../components/ui/DownloadButton';
 import { 
-  exportToExcel, 
+  exportToExcel,
+  exportToCSV,
   sortParticipantsCollegeAndAlphabetical, 
   REGISTRATION_ROSTER_HEADERS,
   REGISTRATION_REPORT_HEADERS,
+  TEAM_REGISTRATION_SUMMARY_HEADERS,
+  COMPLETE_TEAM_MEMBER_HEADERS,
   getRegistrationExportFilename 
 } from '@kits-eos/shared/src/utils/export';
 import { matchRegistration } from './registrationSearchLogic';
@@ -185,7 +189,10 @@ export function RegistrationsList() {
             snapshot_roll_number,
             snapshot_college,
             snapshot_department,
-            snapshot_year
+            snapshot_year,
+            snapshot_section,
+            snapshot_email,
+            snapshot_phone
           )
         )
       `).order('created_at', { ascending: false });
@@ -369,14 +376,14 @@ export function RegistrationsList() {
     const name = member?.snapshot_name || profile?.full_name || 'Participant';
     const rollNumber = member?.snapshot_roll_number || profile?.roll_number || 'Not provided';
     const department = member?.snapshot_department || (profile?.department === 'OTHER' ? profile?.other_department || 'Other' : profile?.department) || 'Not provided';
-    const rawSection = member?.snapshot_section || profile?.section || null;
+    const rawSection = member?.snapshot_section || (isLeader ? profile?.section : null) || null;
     const section = rawSection === 'OTHER' ? (profile?.other_section || 'Other') : rawSection;
     const year = member?.snapshot_year || profile?.year_of_study || 1;
     const college = member?.snapshot_college || (isLeader ? profile?.college : null) || 'KITS Akshar Institute of Technology';
     const manualToken = member?.manual_token || 'Not assigned';
     const qrIdentity = member?.qr_identity || null;
-    const phone = profile?.phone || 'Not provided';
-    const email = profile?.users?.email || 'Not provided';
+    const phone = member?.snapshot_phone || (isLeader ? profile?.phone : null) || 'Not provided';
+    const email = member?.snapshot_email || (isLeader ? profile?.users?.email : null) || 'Not provided';
 
     return { name, rollNumber, department, section, year, college, manualToken, qrIdentity, phone, email };
   };
@@ -600,6 +607,7 @@ export function RegistrationsList() {
           rollNumber: mDetails.rollNumber,
           college: mDetails.college || 'KITS Akshar Institute of Technology',
           dept: mDetails.department,
+          section: mDetails.section || '—',
           year: mDetails.year,
           phone: mDetails.phone || '—',
           email: mDetails.email || '—',
@@ -635,6 +643,7 @@ export function RegistrationsList() {
       p.rollNumber || '—',
       p.dept || '—',
       p.year ? `Year ${p.year}` : '—',
+      p.section || '—',
       p.college || 'KITS Akshar Institute of Technology',
       p.regCreatedAt ? formatDateTime12h(p.regCreatedAt) : '—',
       p.email || '—',
@@ -684,6 +693,158 @@ export function RegistrationsList() {
       headers: REGISTRATION_ROSTER_HEADERS,
       rows,
     });
+  };
+
+  // Export A: Team Registration Summary (1 Row per Registration / Team)
+  const handleExportTeamSummary = async (format: 'excel' | 'csv') => {
+    if (filteredRegistrations.length === 0) {
+      alert('No registrations match the selected filters to export.');
+      return;
+    }
+
+    const rows = filteredRegistrations.map((reg, idx) => {
+      const sub = reg.sub_events;
+      const { team, members } = resolveTeamData(reg);
+      const leaderMember = members.find((m) => m.is_leader) || members[0];
+      const leaderDetails = resolveMemberDetails(leaderMember, reg);
+      const payment = paymentsMap[reg.id];
+      const isTeam =
+        members.length > 1 ||
+        (team?.team_name && team.team_name.trim().length > 0 && team.team_name !== 'Solo Participant');
+      const mainEvent = sub?.events?.name || sub?.categories?.events?.name || 'Flagship Event';
+
+      return [
+        idx + 1,
+        mainEvent,
+        sub?.name || '—',
+        isTeam ? (team?.team_name || 'Team') : 'Solo Participant',
+        leaderDetails.name,
+        leaderDetails.rollNumber,
+        members.length || 1,
+        reg.status || 'CONFIRMED',
+        payment?.status || (reg.status === 'CONFIRMED' ? 'FREE / CONFIRMED' : 'PENDING'),
+        reg.created_at ? formatDateTime12h(reg.created_at) : '—',
+        reg.id,
+      ];
+    });
+
+    const baseFilename = getRegistrationExportFilename({
+      scopePrefix: 'KITS-EOS_Team_Summary',
+      eventName: eventFilter !== 'ALL' ? events.find((e) => e.id === eventFilter)?.name : undefined,
+      subEventName: subEventFilter !== 'ALL' ? subEvents.find((s) => s.id === subEventFilter)?.name : undefined,
+      attendanceFilter: attendanceFilter as any,
+    });
+
+    if (format === 'csv') {
+      exportToCSV({
+        filename: baseFilename.replace(/\.xlsx$/i, '.csv'),
+        headers: TEAM_REGISTRATION_SUMMARY_HEADERS,
+        rows,
+      });
+    } else {
+      await exportToExcel({
+        filename: baseFilename,
+        title: 'KITS-EOS TEAM REGISTRATION SUMMARY (EXPORT A)',
+        subtitle: `Total Registrations: ${rows.length} (1 Row per Registration / Team)`,
+        headers: TEAM_REGISTRATION_SUMMARY_HEADERS,
+        rows,
+      });
+    }
+  };
+
+  // Export B: Complete Team Member Details (1 Row per Participant — Individual & Team Members)
+  const handleExportCompleteMembers = async (format: 'excel' | 'csv') => {
+    if (filteredRegistrations.length === 0) {
+      alert('No registrations match the selected filters to export.');
+      return;
+    }
+
+    const participantRows: any[] = [];
+    filteredRegistrations.forEach((reg) => {
+      const sub = reg.sub_events;
+      const { team, members } = resolveTeamData(reg);
+      const isTeam =
+        members.length > 1 ||
+        (team?.team_name && team.team_name.trim().length > 0 && team.team_name !== 'Solo Participant');
+      const payment = paymentsMap[reg.id];
+      const mainEvent = sub?.events?.name || sub?.categories?.events?.name || 'Flagship Event';
+
+      members.forEach((m) => {
+        const mDetails = resolveMemberDetails(m, reg);
+        const mAttended = Boolean(attendanceMap[m.id]);
+
+        if (attendanceFilter === 'ATTENDED' && !mAttended) return;
+        if (attendanceFilter === 'NOT_ATTENDED' && mAttended) return;
+
+        participantRows.push({
+          name: mDetails.name,
+          rollNumber: mDetails.rollNumber,
+          college: mDetails.college || 'KITS Akshar Institute of Technology',
+          mainEvent,
+          subEventName: sub?.name || '—',
+          teamName: isTeam ? (team?.team_name || 'Team') : 'Solo Participant',
+          role: isTeam ? (m.is_leader ? 'Yes (Team Leader)' : 'No (Member)') : 'Individual',
+          dept: mDetails.department,
+          year: mDetails.year,
+          section: mDetails.section || '—',
+          email: mDetails.email || '—',
+          phone: mDetails.phone || '—',
+          attended: mAttended ? 'ATTENDED' : 'NOT ATTENDED',
+          regStatus: reg.status || 'CONFIRMED',
+          paymentStatus: payment?.status || (reg.status === 'CONFIRMED' ? 'FREE / CONFIRMED' : 'PENDING'),
+          regId: reg.id,
+        });
+      });
+    });
+
+    if (participantRows.length === 0) {
+      alert('No participant records match the active filters.');
+      return;
+    }
+
+    const sorted = sortParticipantsCollegeAndAlphabetical(participantRows);
+    const rows = sorted.map((p, idx) => [
+      idx + 1,
+      p.mainEvent,
+      p.subEventName,
+      p.teamName,
+      p.role,
+      p.name,
+      p.rollNumber,
+      p.dept,
+      p.year ? `Year ${p.year}` : '—',
+      p.section,
+      p.email,
+      p.phone,
+      p.college,
+      p.attended,
+      p.regStatus,
+      p.paymentStatus,
+      p.regId,
+    ]);
+
+    const baseFilename = getRegistrationExportFilename({
+      scopePrefix: 'KITS-EOS_Complete_Participants',
+      eventName: eventFilter !== 'ALL' ? events.find((e) => e.id === eventFilter)?.name : undefined,
+      subEventName: subEventFilter !== 'ALL' ? subEvents.find((s) => s.id === subEventFilter)?.name : undefined,
+      attendanceFilter: attendanceFilter as any,
+    });
+
+    if (format === 'csv') {
+      exportToCSV({
+        filename: baseFilename.replace(/\.xlsx$/i, '.csv'),
+        headers: COMPLETE_TEAM_MEMBER_HEADERS,
+        rows,
+      });
+    } else {
+      await exportToExcel({
+        filename: baseFilename,
+        title: 'KITS-EOS COMPLETE TEAM MEMBER DETAILS (EXPORT B)',
+        subtitle: `Total Participants: ${rows.length} (1 Row per Participant across Individual & Team Registrations)`,
+        headers: COMPLETE_TEAM_MEMBER_HEADERS,
+        rows,
+      });
+    }
   };
 
   // Dynamic Sub-events strictly available under draft event filter
@@ -922,7 +1083,10 @@ export function RegistrationsList() {
             snapshot_roll_number,
             snapshot_college,
             snapshot_department,
-            snapshot_year
+            snapshot_year,
+            snapshot_section,
+            snapshot_email,
+            snapshot_phone
           )
         )
       `)
@@ -1114,17 +1278,61 @@ export function RegistrationsList() {
           title="Student Registrations"
           description="Inspect, filter, select, track attendance, and securely manage registrations across events and sub-events."
         />
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
           <DownloadButton
-            onDownload={handleExportExcel}
-            label="Export Excel"
-            preparingLabel="Preparing Excel..."
-            downloadingLabel="Generating Export..."
+            onDownload={() => handleExportTeamSummary('excel')}
+            label="Export Team Summary (.xlsx)"
+            preparingLabel="Preparing..."
+            downloadingLabel="Exporting..."
+            completedLabel="Exported"
+            variant="secondary"
+            size="sm"
+            icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            title="Export A: Team Registration Summary (1 row per registration/team)"
+          />
+          <DownloadButton
+            onDownload={() => handleExportTeamSummary('csv')}
+            label="Summary (.csv)"
+            preparingLabel="Preparing..."
+            downloadingLabel="Exporting..."
+            completedLabel="Exported"
+            variant="secondary"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            title="Export A: Team Registration Summary as CSV"
+          />
+          <DownloadButton
+            onDownload={() => handleExportCompleteMembers('excel')}
+            label="Complete Members (.xlsx)"
+            preparingLabel="Preparing..."
+            downloadingLabel="Exporting..."
             completedLabel="Exported"
             variant="success"
-            size="md"
-            icon={<FileSpreadsheet className="h-4 w-4" />}
-            title="Download filtered student registration roster as Excel (.xlsx)"
+            size="sm"
+            icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            title="Export B: Complete Team Member Details (1 row per participant)"
+          />
+          <DownloadButton
+            onDownload={() => handleExportCompleteMembers('csv')}
+            label="Members (.csv)"
+            preparingLabel="Preparing..."
+            downloadingLabel="Exporting..."
+            completedLabel="Exported"
+            variant="primary"
+            size="sm"
+            icon={<Download className="h-3.5 w-3.5" />}
+            title="Export B: Complete Team Member Details as CSV"
+          />
+          <DownloadButton
+            onDownload={handleExportExcel}
+            label="Full Roster (.xlsx)"
+            preparingLabel="Preparing..."
+            downloadingLabel="Exporting..."
+            completedLabel="Exported"
+            variant="secondary"
+            size="sm"
+            icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            title="Download full institutional registration roster with tokens and payment amounts (.xlsx)"
           />
         </div>
       </div>
@@ -1724,16 +1932,42 @@ export function RegistrationsList() {
                   </div>
                 </div>
 
-                {/* Expanded Details Tray: Team Roster & Uploaded Documents */}
+                {/* Expanded Details Tray: Structured Registration + Team Composition + Documents */}
                 {isExpanded && (
                   <div className="bg-gray-50/80 p-4 sm:p-5 border-t border-gray-200 space-y-4">
-                    {/* Team Members Roster */}
-                    {isTeam && members.length > 0 && (
+                    {/* Structured Team / Registration Header */}
+                    <div className="bg-white p-3.5 rounded-xl border border-gray-200 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block">Mode / Team Name</span>
+                        <span className="font-black text-kits-blue">{isTeam ? (team?.team_name || 'Team') : 'Individual (Solo)'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block">Main Event</span>
+                        <span className="font-bold text-gray-800">{eventName}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block">Sub-Event</span>
+                        <span className="font-bold text-gray-800">{sub?.name || 'Sub-Event'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block">Registration / Payment</span>
+                        <span className="font-bold text-gray-800">
+                          {reg.status} • {paymentsMap[reg.id]?.status || (reg.status === 'CONFIRMED' ? 'CONFIRMED' : 'PENDING')}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block">Registration ID</span>
+                        <span className="font-mono text-[11px] font-bold text-gray-700">{reg.id.slice(0, 12)}</span>
+                      </div>
+                    </div>
+
+                    {/* Structured Participants / Team Roster (Leader + All Members with 7 fields + college) */}
+                    {members.length > 0 && (
                       <div className="space-y-3">
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <h5 className="text-[11px] font-extrabold uppercase tracking-wider text-kits-blue flex items-center gap-1.5">
                             <Sparkles className="h-3.5 w-3.5 text-kits-red" />
-                            Team Roster ({members.length} Participants)
+                            {isTeam ? `Team Composition (${members.length} Participants)` : 'Participant Details'}
                           </h5>
                           <button
                             type="button"
@@ -1741,7 +1975,7 @@ export function RegistrationsList() {
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-kits-red hover:bg-red-800 text-white rounded-lg text-xs font-extrabold transition shadow-2xs cursor-pointer"
                           >
                             <FileText className="h-3.5 w-3.5" />
-                            <span>View Team ID Card</span>
+                            <span>{isTeam ? 'View Team ID Card' : 'View Digital ID Card'}</span>
                           </button>
                         </div>
 
@@ -1751,15 +1985,24 @@ export function RegistrationsList() {
                             return (
                               <div 
                                 key={member.id}
-                                className="bg-white p-3 rounded-lg border border-gray-200 shadow-2xs space-y-1.5 relative"
+                                className={`bg-white p-3.5 rounded-xl border shadow-2xs space-y-1.5 relative ${
+                                  member.is_leader ? 'border-blue-200 ring-1 ring-blue-100' : 'border-gray-200'
+                                }`}
                               >
-                                {member.is_leader && (
-                                  <span className="absolute top-2.5 right-2.5 text-[9px] font-extrabold uppercase tracking-widest bg-blue-50 text-kits-blue px-1.5 py-0.5 rounded border border-blue-200">
-                                    Leader
-                                  </span>
-                                )}
-                                <div className="flex items-center justify-between gap-2 pr-12">
+                                <span className={`absolute top-2.5 right-2.5 text-[9px] font-extrabold uppercase tracking-widest px-1.5 py-0.5 rounded border ${
+                                  isTeam
+                                    ? member.is_leader
+                                      ? 'bg-blue-50 text-kits-blue border-blue-200'
+                                      : 'bg-gray-50 text-gray-600 border-gray-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}>
+                                  {isTeam ? (member.is_leader ? 'Team Leader' : 'Member') : 'Individual'}
+                                </span>
+                                <div className="flex items-center justify-between gap-2 pr-20">
                                   <span className="font-bold text-gray-900 text-xs">{mDetails.name}</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-mono font-bold text-gray-700">{mDetails.rollNumber}</span>
                                   {attendanceMap[member.id] ? (
                                     <span className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 flex items-center gap-1 shrink-0">
                                       <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
@@ -1772,11 +2015,19 @@ export function RegistrationsList() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] font-mono text-gray-600">{mDetails.rollNumber}</div>
-                                <div className="text-[11px] text-gray-500">
-                                  {mDetails.department} (Year {mDetails.year}) • <span className={mDetails.section ? 'text-gray-700 font-semibold' : 'text-amber-600 font-semibold'}>{mDetails.section ? (mDetails.section.length === 1 ? `Sec ${mDetails.section}` : mDetails.section) : 'Unassigned'}</span>
+                                <div className="text-[11px] text-gray-600">
+                                  {mDetails.department} • Year {mDetails.year} •{' '}
+                                  <span className={mDetails.section ? 'text-gray-800 font-semibold' : 'text-amber-600 font-semibold'}>
+                                    {mDetails.section ? (mDetails.section.length === 1 ? `Sec ${mDetails.section}` : mDetails.section) : 'Section N/A'}
+                                  </span>
                                 </div>
-                                <div className="text-[10px] text-gray-400 truncate">{mDetails.college}</div>
+                                <div className="text-[11px] text-gray-500 truncate" title={mDetails.college}>{mDetails.college}</div>
+                                <div className="text-[10px] font-mono text-gray-600 truncate" title={mDetails.email}>
+                                  Email: {mDetails.email}
+                                </div>
+                                <div className="text-[10px] font-mono text-gray-600">
+                                  Mobile: {mDetails.phone}
+                                </div>
                                 <div className="pt-1.5 border-t border-gray-100 flex items-center justify-between text-[10px] font-mono text-gray-400">
                                   <span className="flex items-center gap-1">
                                     <QrCode className="h-3 w-3 text-gray-400" />
@@ -1958,9 +2209,9 @@ export function RegistrationsList() {
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-            <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl max-w-lg w-full overflow-hidden transition-all">
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden transition-all">
               {/* Modal Header */}
-              <div className="px-6 py-4 bg-red-50/80 border-b border-red-100 flex items-center justify-between">
+              <div className="px-6 py-4 bg-red-50/80 border-b border-red-100 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-red-100 text-red-600 rounded-xl">
                     <AlertTriangle className="h-5 w-5" />
@@ -1989,7 +2240,7 @@ export function RegistrationsList() {
               </div>
 
               {/* Modal Content */}
-              <div className="p-6 space-y-4">
+              <div className="p-4 sm:p-6 space-y-4 overflow-y-auto">
                 {deleteModal.step === 1 ? (
                   /* STEP 1: WARNING & SUMMARY */
                   <div className="space-y-4 text-xs">
@@ -2279,8 +2530,8 @@ export function RegistrationsList() {
       {/* Individual Document Deletion Confirmation Modal */}
       {docDeleteModal?.open && docDeleteModal.doc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-100 overflow-hidden animate-in zoom-in-95 duration-200">
-            <div className="p-6 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[calc(100dvh-2rem)] flex flex-col shadow-2xl border border-gray-100 overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="p-3 bg-red-100 text-kits-red rounded-xl">

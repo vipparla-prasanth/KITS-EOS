@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { isSessionValid } from '@kits-eos/shared';
+import { isSessionValid } from '@kits-eos/shared/src/utils/sessionLifecycle';
 import { 
   Calendar, 
   ClipboardList, 
   LogIn, 
   LogOut, 
-  User, 
+  User,
+  Users, 
   LayoutDashboard, 
   CheckCircle2, 
   Award,
@@ -24,9 +25,11 @@ import {
   Sparkles,
   GraduationCap
 } from 'lucide-react';
-const LogoutConfirmationModal = lazy(() => import('../ui/LogoutConfirmationModal').then(m => ({ default: m.LogoutConfirmationModal })));
-const CampusLocationModal = lazy(() => import('../ui/CampusLocationModal').then(m => ({ default: m.CampusLocationModal })));
-const NotificationCenter = lazy(() => import('@kits-eos/shared/src/components/NotificationCenter').then(m => ({ default: m.NotificationCenter })));
+import { safeLazy } from '../../utils/safeLazy';
+import { ErrorBoundary } from '../ErrorBoundary';
+const LogoutConfirmationModal = safeLazy(() => import('../ui/LogoutConfirmationModal'), 'LogoutConfirmationModal', { silentFallback: true });
+const CampusLocationModal = safeLazy(() => import('../ui/CampusLocationModal'), 'CampusLocationModal', { silentFallback: true });
+const NotificationCenter = safeLazy(() => import('@kits-eos/shared/src/components/NotificationCenter'), 'NotificationCenter', { silentFallback: true });
 import {
   prefetchEventsList,
   prefetchAssessments,
@@ -371,6 +374,19 @@ export function StudentNavbar() {
                   </NavLink>
 
                   <NavLink
+                    to="/gallery"
+                    className={({ isActive }) =>
+                      `px-3 py-1.5 rounded-xl uppercase tracking-wide transition ${
+                        isActive || location.pathname.startsWith('/gallery')
+                          ? 'bg-rose-50 text-rose-700 font-black'
+                          : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100/70'
+                      }`
+                    }
+                  >
+                    Gallery
+                  </NavLink>
+
+                  <NavLink
                     to="/verify-certificate"
                     className={({ isActive }) =>
                       `px-3 py-1.5 rounded-xl uppercase tracking-wide transition ${
@@ -435,8 +451,8 @@ export function StudentNavbar() {
                             }`
                           }
                         >
-                          <MessageSquare className="h-4 w-4 text-gray-500 shrink-0" />
-                          <span>Tech Support</span>
+                          <Users className="h-4 w-4 text-kits-blue shrink-0" />
+                          <span>Meet the Team</span>
                         </NavLink>
 
                         <button
@@ -462,9 +478,11 @@ export function StudentNavbar() {
               {isStudentAuthenticated ? (
                 <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink min-w-0">
                   {/* Notification Center Dropdown with Auto Read-on-Open */}
-                  <Suspense fallback={<div className="h-8 w-8 rounded-full bg-gray-100/50 shrink-0" />}>
-                    <NotificationCenter portal="STUDENT" onNavigate={navigate} className="shrink-0" />
-                  </Suspense>
+                  <ErrorBoundary fallback={null}>
+                    <Suspense fallback={<div className="h-8 w-8 rounded-full bg-gray-100/50 shrink-0" />}>
+                      <NotificationCenter portal="STUDENT" onNavigate={navigate} className="shrink-0" />
+                    </Suspense>
+                  </ErrorBoundary>
 
                   <Link
                     to="/profile"
@@ -542,7 +560,7 @@ export function StudentNavbar() {
 
           {/* Collapsible Navigation Dropdown (Below xl breakpoint) */}
           {mobileMenuOpen && (
-            <div className="xl:hidden px-3 py-3 border-t border-gray-200/80 space-y-1 dropdown-animate">
+            <div className="xl:hidden px-3 py-3 border-t border-gray-200/80 space-y-1 dropdown-animate max-h-[calc(100dvh-5rem)] overflow-y-auto custom-scrollbar">
               {isStudentAuthenticated ? (
                 <>
                   {/* Student Identity Card in Mobile Drawer */}
@@ -663,6 +681,21 @@ export function StudentNavbar() {
                     <span>Campus Location / Map</span>
                   </button>
 
+                  {/* Mobile Sign Out Action */}
+                  <div className="pt-2 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setIsLogoutModalOpen(true);
+                      }}
+                      className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-red-50 hover:bg-red-100 text-kits-red border border-red-200 text-xs font-black uppercase tracking-wider transition cursor-pointer"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+
                 </>
               ) : (
                 <>
@@ -713,6 +746,18 @@ export function StudentNavbar() {
                     }
                   >
                     <span>Assessments</span>
+                  </NavLink>
+
+                  <NavLink
+                    to="/gallery"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-black uppercase transition ${
+                        isActive ? 'bg-rose-50 text-rose-700' : 'text-gray-800 hover:bg-gray-50'
+                      }`
+                    }
+                  >
+                    <span>Photo Gallery</span>
                   </NavLink>
 
                   <NavLink
@@ -811,23 +856,27 @@ export function StudentNavbar() {
 
       {/* Logout Confirmation Modal */}
       {isLogoutModalOpen && (
-        <Suspense fallback={null}>
-          <LogoutConfirmationModal
-            isOpen={isLogoutModalOpen}
-            onClose={() => setIsLogoutModalOpen(false)}
-            onConfirm={handleConfirmSignOut}
-          />
-        </Suspense>
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <LogoutConfirmationModal
+              isOpen={isLogoutModalOpen}
+              onClose={() => setIsLogoutModalOpen(false)}
+              onConfirm={handleConfirmSignOut}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Campus Location Map Modal */}
       {isMapModalOpen && (
-        <Suspense fallback={null}>
-          <CampusLocationModal
-            isOpen={isMapModalOpen}
-            onClose={() => setIsMapModalOpen(false)}
-          />
-        </Suspense>
+        <ErrorBoundary fallback={null}>
+          <Suspense fallback={null}>
+            <CampusLocationModal
+              isOpen={isMapModalOpen}
+              onClose={() => setIsMapModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </>
   );
